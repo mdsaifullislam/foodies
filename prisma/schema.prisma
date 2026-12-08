@@ -1,0 +1,264 @@
+// Foodies — Restaurant POS & Management System
+// Normalized RBAC schema. DENY policy: an explicit UserPermission with
+// effect=DENY always overrides any GRANT (from roles or individual grants).
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum PermissionEffect {
+  GRANT
+  DENY
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PREPARING
+  SERVED
+  PAID
+  CANCELLED
+  REFUNDED
+  PENDING_APPROVAL
+}
+
+model Branch {
+  id        Int      @id @default(autoincrement())
+  name      String
+  code      String   @unique
+  address   String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  employees       Employee[]
+  userBranches    UserBranch[]
+  auditLogs       AuditLog[]
+  approvalRequests ApprovalRequest[]
+  products        Product[]
+  orders          Order[]
+
+  @@index([isActive])
+}
+
+model User {
+  id           Int      @id @default(autoincrement())
+  username     String   @unique
+  email        String?  @unique
+  passwordHash String
+  isActive     Boolean  @default(true)
+  allBranches  Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  employee         Employee?
+  userRoles        UserRole[]
+  userPermissions  UserPermission[]
+  userBranches     UserBranch[]
+  auditLogs        AuditLog[]
+  loginHistory     LoginHistory[]
+  approvalsRequested ApprovalRequest[] @relation("ApprovalRequester")
+  approvalsDecided   ApprovalRequest[] @relation("ApprovalDecider")
+  ordersCreated    Order[]
+
+  @@index([isActive])
+}
+
+model Employee {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @unique
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  firstName String
+  lastName  String   @default("")
+  phone     String?
+  branchId  Int?
+  branch    Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([branchId])
+}
+
+model Role {
+  id          Int      @id @default(autoincrement())
+  name        String   @unique
+  slug        String   @unique
+  description String?
+  isBuiltIn   Boolean  @default(false)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  rolePermissions RolePermission[]
+  userRoles       UserRole[]
+
+  @@index([isActive])
+}
+
+model Permission {
+  id          Int    @id @default(autoincrement())
+  key         String @unique // module.resource.action
+  module      String
+  resource    String
+  action      String
+  description String
+
+  rolePermissions RolePermission[]
+  userPermissions UserPermission[]
+
+  @@index([module])
+  @@unique([module, resource, action])
+}
+
+model RolePermission {
+  roleId       Int
+  permissionId Int
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@index([permissionId])
+}
+
+model UserRole {
+  userId Int
+  roleId Int
+  user   User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role   Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@index([roleId])
+}
+
+model UserPermission {
+  userId       Int
+  permissionId Int
+  effect       PermissionEffect @default(GRANT)
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  permission   Permission       @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([userId, permissionId])
+  @@index([permissionId])
+}
+
+model UserBranch {
+  userId   Int
+  branchId Int
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  branch   Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@id([userId, branchId])
+  @@index([branchId])
+}
+
+// Immutable by application policy: no update/delete code paths exist for AuditLog.
+model AuditLog {
+  id            Int      @id @default(autoincrement())
+  userId        Int?
+  user          User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  employeeName  String
+  action        String
+  module        String
+  recordId      String?
+  previousValue Json?
+  newValue      Json?
+  reason        String?
+  branchId      Int?
+  branch        Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  createdAt     DateTime @default(now())
+
+  @@index([userId])
+  @@index([module, createdAt])
+  @@index([branchId])
+}
+
+model ApprovalPolicy {
+  id                 Int     @id @default(autoincrement())
+  action             String  @unique // e.g. pos.apply_discount
+  description        String
+  requiresApproval   Boolean @default(true)
+  threshold          Float? // e.g. discount percent; null = always require approval
+  approverPermission String  // permission key an approver must hold
+
+  @@index([action])
+}
+
+model ApprovalRequest {
+  id             Int            @id @default(autoincrement())
+  action         String
+  module         String
+  payload        Json
+  reason         String?
+  status         ApprovalStatus @default(PENDING)
+  requestedById  Int
+  requestedBy    User           @relation("ApprovalRequester", fields: [requestedById], references: [id], onDelete: Cascade)
+  approverId     Int?
+  approver       User?          @relation("ApprovalDecider", fields: [approverId], references: [id], onDelete: SetNull)
+  decisionReason String?
+  branchId       Int?
+  branch         Branch?        @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  createdAt      DateTime       @default(now())
+  decidedAt      DateTime?
+
+  orders Order[]
+
+  @@index([status])
+  @@index([requestedById])
+  @@index([branchId])
+}
+
+model LoginHistory {
+  id        Int      @id @default(autoincrement())
+  userId    Int?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  username  String
+  success   Boolean
+  ip        String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([username])
+}
+
+model Product {
+  id        Int      @id @default(autoincrement())
+  name      String
+  price     Decimal  @db.Decimal(10, 2)
+  branchId  Int?
+  branch    Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([branchId])
+}
+
+model Order {
+  id                Int          @id @default(autoincrement())
+  branchId          Int
+  branch            Branch       @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  createdById       Int
+  createdBy         User         @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  total             Decimal      @db.Decimal(10, 2)
+  discountPercent   Float        @default(0)
+  status            OrderStatus  @default(PENDING)
+  approvalRequestId Int?
+  approvalRequest   ApprovalRequest? @relation(fields: [approvalRequestId], references: [id], onDelete: SetNull)
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  @@index([branchId, createdAt])
+  @@index([createdById])
+}

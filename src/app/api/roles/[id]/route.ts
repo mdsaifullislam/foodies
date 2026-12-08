@@ -1,0 +1,30 @@
+import { requirePermission } from '@/lib/rbac/auth';
+import { prisma } from '@/lib/prisma';
+import { audit, handleError } from '@/lib/rbac/server-helpers';
+
+export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  try {
+    const access = await requirePermission('roles.edit');
+    const id = Number((await params).id);
+    const body = await req.json();
+    const before = await prisma.role.findUnique({ where: { id } });
+    if (!before) return Response.json({ error: 'Role not found' }, { status: 404 });
+    const role = await prisma.role.update({ where: { id }, data: { name: body.name ?? undefined, description: body.description ?? undefined, isActive: body.isActive ?? undefined } });
+    await audit(access, { action: 'roles.edit', module: 'roles', recordId: id, previousValue: { name: before.name, isActive: before.isActive }, newValue: { name: role.name, isActive: role.isActive } });
+    return Response.json({ role });
+  } catch (e) { return handleError(e); }
+}
+
+export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+  try {
+    const access = await requirePermission('roles.delete');
+    const id = Number((await params).id);
+    const role = await prisma.role.findUnique({ where: { id }, include: { _count: { select: { userRoles: true } } } });
+    if (!role) return Response.json({ error: 'Role not found' }, { status: 404 });
+    if (role.isBuiltIn) return Response.json({ error: 'Built-in roles cannot be deleted' }, { status: 400 });
+    if (role._count.userRoles > 0) return Response.json({ error: 'Role is in use by employees and cannot be deleted' }, { status: 400 });
+    await prisma.role.delete({ where: { id } });
+    await audit(access, { action: 'roles.delete', module: 'roles', recordId: id, previousValue: { name: role.name } });
+    return Response.json({ ok: true });
+  } catch (e) { return handleError(e); }
+}

@@ -1,0 +1,106 @@
+/**
+ * Pure RBAC engine — no DB, no Next.js imports. Unit-testable.
+ *
+ * POLICIES (documented, enforced here):
+ * - Multi-role aggregation: effective permissions are the UNION of all
+ *   permissions granted by all of the user's active roles.
+ * - Individual overrides: a UserPermission GRANT adds a permission;
+ *   a UserPermission DENY removes it. DENY always wins over any grant.
+ * - Branch access: a user may act on a branch only if they have the required
+ *   permission AND branch access (allBranches flag, or an explicit
+ *   UserBranch assignment). Effective access = permission ∩ branch.
+ */
+export type PermissionEffect = 'GRANT' | 'DENY';
+
+export interface UserOverride {
+  key: string;
+  effect: PermissionEffect;
+}
+
+export interface EffectiveAccess {
+  userId: number;
+  permissions: Set<string>;
+  branchIds: number[];
+  allBranches: boolean;
+}
+
+export class AuthError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+    this.name = 'AuthError';
+  }
+}
+
+export function aggregatePermissions(rolePermissions: string[][], overrides: UserOverride[] = []): Set<string> {
+  const out = new Set<string>();
+  for (const list of rolePermissions) for (const key of list) out.add(key);
+  const denied: string[] = [];
+  for (const o of overrides) {
+    if (o.effect === 'GRANT') out.add(o.key);
+    else denied.push(o.key);
+  }
+  // DENY wins — applied last, after every grant.
+  for (const key of denied) out.delete(key);
+  return out;
+}
+
+export function hasPermission(access: EffectiveAccess | null, key: string): boolean {
+  if (!access) return false;
+  return access.permissions.has(key);
+}
+export function hasAnyPermission(access: EffectiveAccess | null, keys: string[]): boolean {
+  return keys.some((k) => hasPermission(access, k));
+}
+export function hasAllPermissions(access: EffectiveAccess | null, keys: string[]): boolean {
+  return keys.every((k) => hasPermission(access, k));
+}
+
+/** Throws AuthError 401 when unauthenticated, 403 when permission missing. */
+export function requirePermissionFrom(access: EffectiveAccess | null, key: string): EffectiveAccess {
+  if (!access) throw new AuthError(401, 'Unauthorized');
+  if (!hasPermission(access, key)) throw new AuthError(403, `Forbidden: missing permission ${key}`);
+  return access;
+}
+
+export function canAccessBranch(access: EffectiveAccess | null, branchId: number): boolean {
+  if (!access) return false;
+  if (access.allBranches) return true;
+  return access.branchIds.includes(branchId);
+}
+
+export function requireBranchAccessFrom(access: EffectiveAccess | null, branchId: number): EffectiveAccess {
+  if (!access) throw new AuthError(401, 'Unauthorized');
+  if (!canAccessBranch(access, branchId)) throw new AuthError(403, `Forbidden: no access to branch ${branchId}`);
+  return access;
+}
+
+/** Prisma `where` fragment that scopes a branchId query to the user's branches. */
+export function branchScopeWhere(access: EffectiveAccess): Record<string, unknown> {
+  if (access.allBranches) return {};
+  return { branchId: { in: access.branchIds } }; // empty list => matches nothing (safe)
+}
+
+export interface ApprovalPolicyLike {
+  action: string;
+  requiresApproval: boolean;
+  threshold: number | null;
+  approverPermission: string;
+}
+
+/** True when `value` for `action` needs approval under the given policies. */
+export function requiresApproval(policies: ApprovalPolicyLike[], action: string, value?: number): ApprovalPolicyLike | null {
+  const policy = policies.find((x) => x.action === action);
+  if (!policy || !policy.requiresApproval) return null;
+  if (policy.threshold === null || policy.threshold === undefined) return policy;
+  if (value === undefined) return policy;
+  return value > policy.threshold ? policy : null;
+}
+
+/** An approver must hold the policy's approver permission and not be the requester. */
+export function canDecideApproval(access: EffectiveAccess | null, policy: ApprovalPolicyLike, requestedById: number): boolean {
+  if (!access) return false;
+  if (access.userId === requestedById) return false; // no self-approval
+  return hasPermission(access, policy.approverPermission) || hasPermission(access, 'approvals.decide');
+}
