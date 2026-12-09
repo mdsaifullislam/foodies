@@ -1,5 +1,4 @@
 import { ProtectedRoute } from '@/components/rbac/CanAccess';
-import DirectPrintButton from '@/components/DirectPrintButton';
 import { prisma } from '@/lib/prisma';
 import { canAccessBranch } from '@/lib/rbac/engine';
 import { formatReceiptText } from '@/lib/pos/receipt';
@@ -45,11 +44,8 @@ export default async function ReceiptPage({ params }: { params: Promise<{ id: st
     <div className="receipt">
       <pre className="thermalSlip">{text}</pre>
       <div className="noPrint" style={{ textAlign: 'center', marginTop: 12 }}>
-        <DirectPrintButton text={text} label="Print Receipt" />
-        <p className="muted" style={{ fontSize: 12 }}>
-          Direct print — one click to the print dialog, thermal page only. In the dialog choose your thermal printer.
-          {' '}Prefer a file? <a href={`/pos/receipt/${order.id}/pdf`} target="_blank" rel="noreferrer">Download 80mm PDF</a>
-        </p>
+        <a className="btn" href={`/pos/receipt/${order.id}/pdf`} target="_blank" rel="noreferrer">Print Thermal Receipt</a>
+        <p className="muted" style={{ fontSize: 12 }}>Opens the receipt as a PDF whose page is exactly 80mm wide — print that and only the thermal page comes out.</p>
       </div>
     </div>
   );
