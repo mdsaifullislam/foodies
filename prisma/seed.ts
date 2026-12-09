@@ -2,6 +2,7 @@ import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import { PERMISSIONS } from '../src/lib/rbac/permissions';
 import { ROLE_TEMPLATES, APPROVAL_POLICIES } from '../src/lib/rbac/defaults';
+import { MENU_PHOTO_BY_NAME, menuPhotoFor } from '../src/lib/menu-photos';
 
 const prisma = new PrismaClient();
 
@@ -91,6 +92,11 @@ async function seedBusinessData(mainId: number, ctgId: number) {
     if (existing) await prisma.setting.update({ where: { id: existing.id }, data: { value } });
     else await prisma.setting.create({ data: { key, value, branchId: null } });
   }
+  // Backfill menu photos by name on every seed run, so reseeding an existing
+  // database updates product photos without recreating the products.
+  for (const [name, imageUrl] of Object.entries(MENU_PHOTO_BY_NAME)) {
+    await prisma.product.updateMany({ where: { name }, data: { imageUrl } });
+  }
   if ((await prisma.product.count()) > 1) return; // business data already seeded
 
   const cashier = await prisma.user.findUnique({ where: { username: 'cashier' } });
@@ -144,7 +150,7 @@ async function seedBusinessData(mainId: number, ctgId: number) {
   for (const [name, cat, price, cost, recipe] of menu) {
     const p = await prisma.product.create({
       data: {
-        name, price, cost, categoryId: cats.get(cat), branchId: mainId,
+        name, price, cost, categoryId: cats.get(cat), branchId: mainId, imageUrl: menuPhotoFor(name) ?? null,
         recipe: recipe.map(([ing, qty]) => ({ inventoryItemId: inv.get(ing)!, qtyPerUnit: qty })),
       },
     });

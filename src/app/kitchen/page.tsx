@@ -13,7 +13,7 @@ export default function KitchenPage() {
     const d = await r.json(); if (!r.ok) setMsg(d.error); load();
   }
   return (<div><h1>Kitchen Display</h1>{msg && <p className="card">{msg}</p>}<button className="secondary" onClick={load}>Refresh</button>
-    <div className="grid" style={{ marginTop: 12 }}>{COLS.map((col) => <div key={col} className="card"><h3>{col}</h3>
+    <div className="kdsCols">{COLS.map((col) => <div key={col} className={`card kdsCol kds-${col}`}><h3>{col} <span className={`badge ${col}`}>{orders.filter((o) => o.status === col).length}</span></h3>
       {orders.filter((o) => o.status === col).map((o) => <div key={o.id} className="kdsCard"><strong>#{o.id}</strong> · {o.type}{o.table ? ` · Table ${o.table.name}` : ''}<br /><small>{new Date(o.createdAt).toLocaleTimeString()}</small><ul>{o.items.map((i, ix) => <li key={ix}>{i.name} ×{i.quantity}</li>)}</ul><button onClick={() => advance(o)}>Move to {NEXT[o.status]}</button></div>)}
       {orders.filter((o) => o.status === col).length === 0 && <p className="muted">No orders</p>}</div>)}</div></div>);
 }

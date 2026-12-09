@@ -11,7 +11,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     // Price changes are NOT accepted here — they must go through the audited
     // /api/products/[id]/price endpoint gated by products.change_price.
     const { price: _ignored, ...rest } = body;
-    const product = await prisma.product.update({ where: { id }, data: { name: rest.name, description: rest.description, cost: rest.cost !== undefined ? Number(rest.cost) : undefined, categoryId: rest.categoryId !== undefined ? (rest.categoryId ? Number(rest.categoryId) : null) : undefined, isAvailable: rest.isAvailable, recipe: rest.recipe } });
+    const product = await prisma.product.update({ where: { id }, data: { name: rest.name, description: rest.description, imageUrl: rest.imageUrl !== undefined ? (rest.imageUrl ? String(rest.imageUrl) : null) : undefined, cost: rest.cost !== undefined ? Number(rest.cost) : undefined, categoryId: rest.categoryId !== undefined ? (rest.categoryId ? Number(rest.categoryId) : null) : undefined, isAvailable: rest.isAvailable, recipe: rest.recipe } });
     await audit(access, { action: 'products.edit', module: 'products', recordId: id, newValue: rest, branchId: product.branchId });
     return Response.json({ product: dec(product) });
   } catch (e) { return handleError(e); }

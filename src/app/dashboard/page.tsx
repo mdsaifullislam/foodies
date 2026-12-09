@@ -35,9 +35,9 @@ export default async function DashboardPage() {
         <div className="card stat"><span>Today&apos;s expenses (BDT)</span><strong>{Number(expenseToday._sum.amount ?? 0).toLocaleString()}</strong></div>
         <div className="card stat"><span>Low-stock items</span><strong>{lowStock.length}</strong></div>
       </div>
-      {lowStock.length > 0 && <div className="card"><h3>⚠ Low stock</h3><ul>{lowStock.map((i) => <li key={i.id}>{i.name} — {i.quantity} {i.unit} left (reorder at {i.reorderLevel})</li>)}</ul></div>}
+      {lowStock.length > 0 && <div className="card"><h3>Low stock <span className="badge warn">Action needed</span></h3><ul>{lowStock.map((i) => <li key={i.id}>{i.name} — {i.quantity} {i.unit} left (reorder at {i.reorderLevel})</li>)}</ul></div>}
       <div className="card"><h3>Recent orders</h3><table><thead><tr><th>#</th><th>Type</th><th>Items</th><th>Total (BDT)</th><th>Status</th><th>Payment</th><th>When</th></tr></thead>
-        <tbody>{recent.map((o) => <tr key={o.id}><td>{o.id}</td><td>{o.type}</td><td>{o.items.length}</td><td>{Number(o.total).toLocaleString()}</td><td>{o.status}</td><td>{o.paymentStatus}</td><td>{o.createdAt.toLocaleString()}</td></tr>)}</tbody></table></div>
+        <tbody>{recent.map((o) => <tr key={o.id}><td>{o.id}</td><td>{o.type}</td><td>{o.items.length}</td><td>{Number(o.total).toLocaleString()}</td><td><span className={`badge ${o.status}`}>{o.status}</span></td><td><span className={`badge ${o.paymentStatus}`}>{o.paymentStatus}</span></td><td>{o.createdAt.toLocaleString()}</td></tr>)}</tbody></table></div>
       <div className="grid">
         {modules.map(([perm, href, label]) => (
           <PermissionGuard key={href} permission={perm} fallback={null}><div className="card"><a className="btn" href={href}>{label}</a></div></PermissionGuard>

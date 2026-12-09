@@ -13,16 +13,24 @@ export default function LoginPage() {
     if (res.ok) router.push('/dashboard'); else setError((await res.json()).error ?? 'Login failed');
   }
   return (
-    <div className="card" style={{ maxWidth: 420, margin: '48px auto' }}>
-      <img src="/images/hero.png" alt="Foodies" style={{ width: '100%', borderRadius: 8, maxHeight: 220, objectFit: 'cover' }} />
-      <h1>Foodies — Sign in</h1>
-      <p className="muted">Demo accounts: superadmin, restaurantowner, generalmanager, branchmanager, cashier, waiter, kitchenmanager, kitchenstaff, inventorymanager, accountant, hrmanager — password <code>password</code>.</p>
-      <form onSubmit={submit}>
-        <label>Username</label><input value={username} onChange={(e) => setUsername(e.target.value)} required style={{ width: '100%' }} />
-        <label>Password</label><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required style={{ width: '100%' }} />
-        {error && <p className="dirty">{error}</p>}
-        <p><button type="submit" style={{ width: '100%' }}>Sign in</button></p>
-      </form>
+    <div className="authShell">
+      <div className="loginCard">
+        <div className="loginHero">
+          <img src="/images/hero.png" alt="Fresh cooking at Foodies" />
+          <div className="heroCaption">Foodies Restaurant<br /><span style={{ fontSize: 14, fontWeight: 500, opacity: 0.9 }}>POS &amp; Management System</span></div>
+        </div>
+        <div className="loginForm">
+          <h1>Welcome back</h1>
+          <p className="muted" style={{ marginTop: 0 }}>Sign in with your employee account. Access is role-based and branch-scoped.</p>
+          <form onSubmit={submit}>
+            <label>Username</label><input value={username} onChange={(e) => setUsername(e.target.value)} required autoComplete="username" />
+            <label>Password</label><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" />
+            {error && <p className="dirty">{error}</p>}
+            <p><button type="submit">Sign in</button></p>
+          </form>
+          <p className="muted" style={{ fontSize: 13 }}>Demo accounts: superadmin, restaurantowner, generalmanager, branchmanager, cashier, waiter, kitchenmanager, kitchenstaff, inventorymanager, accountant, hrmanager — password <code>password</code>.</p>
+        </div>
+      </div>
     </div>
   );
 }
