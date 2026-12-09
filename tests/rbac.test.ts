@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { aggregatePermissions, hasPermission, hasAnyPermission, hasAllPermissions, requirePermissionFrom, canAccessBranch, branchScopeWhere, requiresApproval, canDecideApproval, AuthError, type EffectiveAccess } from '../src/lib/rbac/engine';
+import { aggregatePermissions, hasPermission, hasAnyPermission, hasAllPermissions, requirePermissionFrom, canAccessBranch, branchScopeWhere, branchOrWhere, requiresApproval, canDecideApproval, AuthError, type EffectiveAccess } from '../src/lib/rbac/engine';
 import { requirePermissionWith } from '../src/lib/rbac/auth-guard';
 import { createSessionToken, verifySessionToken } from '../src/lib/rbac/session';
 import { PERMISSION_KEYS } from '../src/lib/rbac/permissions';
@@ -88,6 +88,13 @@ test('branch scope filter excludes other branches', () => {
   assert.deepEqual(branchScopeWhere(all), {});
   const none = access(['orders.view'], []);
   assert.deepEqual(branchScopeWhere(none), { branchId: { in: [] } }); // matches nothing
+});
+
+test('branchOrWhere: all-branches gets no restriction, branch user gets global + own rows', () => {
+  const all = access(['products.view'], [], true);
+  assert.deepEqual(branchOrWhere(all), {}); // NOT an OR operand — Prisma OR with {} hid branch rows from Super Admin (live bug, 2026-12-09)
+  const a = access(['products.view'], [1]);
+  assert.deepEqual(branchOrWhere(a), { OR: [{ branchId: null }, { branchId: { in: [1] } }] });
 });
 
 test('all-branches user can access any branch', () => {

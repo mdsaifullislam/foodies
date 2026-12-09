@@ -1,6 +1,6 @@
 import { prisma } from '../prisma';
 import type { EffectiveAccess } from '../rbac/engine';
-import { branchScopeWhere, canAccessBranch, AuthError } from '../rbac/engine';
+import { branchScopeWhere, branchOrWhere, canAccessBranch, AuthError } from '../rbac/engine';
 import { computeStockDeductions, type RecipeLine } from './logic';
 
 /** Resolve the branch for a write: explicit branchId must be accessible; otherwise the user's first branch. */
@@ -15,6 +15,11 @@ export function resolveBranchId(access: EffectiveAccess, requested?: number | nu
 
 export function scope(access: EffectiveAccess) {
   return branchScopeWhere(access);
+}
+
+/** Where fragment for nullable-branchId models (global + own-branch rows). */
+export function branchOr(access: EffectiveAccess) {
+  return branchOrWhere(access);
 }
 
 /** Read a setting: branch-specific value wins, then global, then default. */

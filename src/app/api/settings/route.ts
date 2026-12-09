@@ -1,12 +1,12 @@
 import { requirePermission } from '@/lib/rbac/auth';
 import { prisma } from '@/lib/prisma';
 import { audit, handleError } from '@/lib/rbac/server-helpers';
-import { scope } from '@/lib/pos/server';
+import { branchOr } from '@/lib/pos/server';
 
 export async function GET() {
   try {
     const access = await requirePermission('settings.view');
-    const settings = await prisma.setting.findMany({ where: { OR: [{ branchId: null }, scope(access)] }, orderBy: { key: 'asc' } });
+    const settings = await prisma.setting.findMany({ where: { ...branchOr(access) }, orderBy: { key: 'asc' } });
     return Response.json({ settings });
   } catch (e) { return handleError(e); }
 }

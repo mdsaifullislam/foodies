@@ -1,13 +1,13 @@
 import { requirePermission } from '@/lib/rbac/auth';
 import { prisma } from '@/lib/prisma';
 import { audit, handleError } from '@/lib/rbac/server-helpers';
-import { resolveBranchId, scope } from '@/lib/pos/server';
+import { resolveBranchId, branchOr } from '@/lib/pos/server';
 
 export async function GET(req: Request) {
   try {
     const access = await requirePermission('customers.view');
     const q = new URL(req.url).searchParams.get('q');
-    const customers = await prisma.customer.findMany({ where: { OR: [{ branchId: null }, scope(access)], ...(q ? { OR: [{ name: { contains: q, mode: 'insensitive' as const } }, { phone: { contains: q } }] } : {}) }, orderBy: { name: 'asc' }, take: 200 });
+    const customers = await prisma.customer.findMany({ where: { AND: [branchOr(access), ...(q ? [{ OR: [{ name: { contains: q, mode: 'insensitive' as const } }, { phone: { contains: q } }] }] : [])] }, orderBy: { name: 'asc' }, take: 200 });
     return Response.json({ customers });
   } catch (e) { return handleError(e); }
 }

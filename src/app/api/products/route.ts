@@ -1,7 +1,7 @@
 import { requirePermission } from '@/lib/rbac/auth';
 import { prisma } from '@/lib/prisma';
 import { audit, handleError } from '@/lib/rbac/server-helpers';
-import { resolveBranchId, scope, dec } from '@/lib/pos/server';
+import { resolveBranchId, branchOr, dec } from '@/lib/pos/server';
 
 export async function GET(req: Request) {
   try {
@@ -10,7 +10,7 @@ export async function GET(req: Request) {
     const categoryId = url.searchParams.get('categoryId');
     const q = url.searchParams.get('q');
     const products = await prisma.product.findMany({
-      where: { isActive: true, OR: [{ branchId: null }, scope(access)], ...(categoryId ? { categoryId: Number(categoryId) } : {}), ...(q ? { name: { contains: q, mode: 'insensitive' } } : {}) },
+      where: { isActive: true, ...branchOr(access), ...(categoryId ? { categoryId: Number(categoryId) } : {}), ...(q ? { name: { contains: q, mode: 'insensitive' } } : {}) },
       include: { category: true }, orderBy: { name: 'asc' },
     });
     return Response.json({ products: dec(products) });

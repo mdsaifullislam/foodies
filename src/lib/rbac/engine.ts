@@ -82,6 +82,18 @@ export function branchScopeWhere(access: EffectiveAccess): Record<string, unknow
   return { branchId: { in: access.branchIds } }; // empty list => matches nothing (safe)
 }
 
+/**
+ * Prisma `where` fragment for models where branchId may be NULL (global rows):
+ * global rows plus the user's branch rows. For allBranches users this is {}
+ * (no restriction) — do NOT wrap branchScopeWhere in an OR with a null check:
+ * Prisma does not match branch rows when an empty {} is an OR operand, which
+ * hid every branch-owned product/category/customer/setting from Super Admin.
+ */
+export function branchOrWhere(access: EffectiveAccess): Record<string, unknown> {
+  if (access.allBranches) return {};
+  return { OR: [{ branchId: null }, { branchId: { in: access.branchIds } }] };
+}
+
 export interface ApprovalPolicyLike {
   action: string;
   requiresApproval: boolean;
