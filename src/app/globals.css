@@ -144,7 +144,7 @@ tbody tr:hover{background:#fdf9f1}
 
 /* receipt — EXACT thermal format: 80mm paper, 42-column monospace text,
    on screen exactly as it prints (white slip on the app background). */
-.receipt{page:receipt;max-width:340px;margin:0 auto;background:#fff;padding:18px 14px;border:1px solid var(--line);box-shadow:var(--shadow);color:#000}
+.receipt{page:receipt;max-width:340px;margin:24px auto;background:#fff;padding:18px 14px;border:1px solid var(--line);box-shadow:var(--shadow);color:#000}
 .thermalSlip{margin:0;font-family:'Courier New',Courier,monospace;font-size:12.5px;font-weight:600;line-height:1.5;white-space:pre;color:#000}
 
 /* ---------- Responsive ---------- */

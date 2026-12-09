@@ -30,7 +30,10 @@ const NAV: { href: string; label: string; icon: ReactNode }[] = [
 
 export default function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  if (pathname === '/login') return <>{children}</>;
+  // Login and the thermal receipt render WITHOUT the app shell — the
+  // receipt page must be only the slip, so printing it can never pull
+  // the sidebar/layout onto the sheet.
+  if (pathname === '/login' || pathname.startsWith('/pos/receipt/')) return <>{children}</>;
   return (
     <div className="shell">
       <aside className="sidebar">
