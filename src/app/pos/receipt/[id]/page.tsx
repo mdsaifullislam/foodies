@@ -2,36 +2,51 @@ import { ProtectedRoute } from '@/components/rbac/CanAccess';
 import PrintButton from '@/components/PrintButton';
 import { prisma } from '@/lib/prisma';
 import { canAccessBranch } from '@/lib/rbac/engine';
+import { formatReceiptText } from '@/lib/pos/receipt';
 import { notFound } from 'next/navigation';
 
 export const dynamic = 'force-dynamic';
 
-const fmt = (n: unknown) => Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
 export default async function ReceiptPage({ params }: { params: Promise<{ id: string }> }) {
   const access = await ProtectedRoute('orders.view');
   const id = Number((await params).id);
-  const order = await prisma.order.findUnique({ where: { id }, include: { items: true, payments: true, branch: true, table: true, customer: true } });
+  const order = await prisma.order.findUnique({
+    where: { id },
+    include: { items: true, payments: true, branch: true, table: true, customer: true, createdBy: { include: { employee: true } } },
+  });
   if (!order || !canAccessBranch(access, order.branchId)) notFound();
   const setting = await prisma.setting.findFirst({ where: { key: 'restaurant_name', branchId: null } });
+  const cashier = order.createdBy.employee
+    ? `${order.createdBy.employee.firstName} ${order.createdBy.employee.lastName}`.trim()
+    : order.createdBy.username;
+  const text = formatReceiptText(
+    {
+      id: order.id,
+      type: order.type,
+      createdAt: order.createdAt,
+      subtotal: order.subtotal,
+      discountPercent: order.discountPercent,
+      discountAmount: order.discountAmount,
+      taxPercent: order.taxPercent,
+      taxAmount: order.taxAmount,
+      total: order.total,
+      paymentStatus: order.paymentStatus,
+      branchName: order.branch.name,
+      branchAddress: order.branch.address,
+      tableName: order.table?.name ?? null,
+      customerName: order.customer?.name ?? null,
+      cashierName: cashier,
+      items: order.items.map((i) => ({ name: i.name, quantity: i.quantity, unitPrice: i.unitPrice, lineTotal: i.lineTotal })),
+      payments: order.payments.map((p) => ({ method: p.method, amount: p.amount })),
+    },
+    setting?.value ?? 'Foodies Restaurant',
+  );
   return (
     <div className="receipt">
-      <div className="receiptHead">
-        <h2>{setting?.value ?? 'Foodies Restaurant'}</h2>
-        <p>{order.branch.name} · Order #{order.id}<br />{order.createdAt.toLocaleString()} · {order.type}{order.table ? ` · Table ${order.table.name}` : ''}{order.customer ? ` · ${order.customer.name}` : ''}</p>
-      </div>
-      <table className="receiptItems"><thead><tr><th>Item</th><th>Qty</th><th>Amount</th></tr></thead>
-        <tbody>{order.items.map((i) => <tr key={i.id}><td>{i.name}</td><td>{i.quantity}</td><td>৳{fmt(i.lineTotal)}</td></tr>)}</tbody></table>
-      <table className="receiptTotals"><tbody>
-        <tr><td>Subtotal</td><td>৳{fmt(order.subtotal)}</td></tr>
-        <tr><td>Discount ({String(order.discountPercent)}%)</td><td>−৳{fmt(order.discountAmount)}</td></tr>
-        <tr><td>Tax ({String(order.taxPercent)}%)</td><td>৳{fmt(order.taxAmount)}</td></tr>
-        <tr className="receiptGrand"><td>Total</td><td>৳{fmt(order.total)}</td></tr>
-        <tr><td>Payment</td><td>{order.paymentStatus}{order.payments[0] ? ` (${order.payments[0].method})` : ''}</td></tr>
-      </tbody></table>
-      <p className="receiptThanks">Thank you for dining with us!</p>
+      <pre className="thermalSlip">{text}</pre>
       <div className="noPrint" style={{ textAlign: 'center', marginTop: 12 }}>
         <PrintButton />
+        <p className="muted" style={{ fontSize: 12 }}>80mm thermal format · 42 columns · prints with no margins or browser header/footer</p>
       </div>
     </div>
   );
