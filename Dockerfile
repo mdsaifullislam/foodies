@@ -30,6 +30,9 @@ COPY --from=builder /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 COPY --from=builder /app/prisma ./prisma
+# prisma/seed.ts imports src/lib/rbac/{permissions,defaults} — the runner
+# needs src/ present or `prisma db seed` fails with module-not-found.
+COPY --from=builder /app/src ./src
 COPY --from=builder /app/package.json ./package.json
 # Full node_modules so the entrypoint can run `prisma migrate deploy`
 # and `prisma db seed` (tsx) exactly as verified locally.
