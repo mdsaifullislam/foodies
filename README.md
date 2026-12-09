@@ -79,6 +79,67 @@ Branches: `MAIN` (Dhaka) and `CTG` (Chattogram).
   approvals, and more. There is deliberately **no update/delete path** for
   audit logs in application code.
 
+## Modules (all RBAC-enforced, branch-scoped)
+
+| Module | Page | API |
+|---|---|---|
+| Dashboard | `/dashboard` — today's sales/orders, pending kitchen, low stock, recent orders | `GET /api/dashboard` |
+| POS | `/pos` — category/search product grid, cart, dine-in table / takeaway / delivery, discount (policy threshold → approval), cash/card/mobile payment, receipt at `/pos/receipt/[id]` | `POST /api/pos/orders`, `POST /api/pos/orders/[id]/pay` |
+| Orders | `/orders` — filter by status, pay, cancel, refund | `GET /api/orders`, `GET/PATCH /api/orders/[id]`, `POST /api/orders/[id]/cancel` (paid → approval), `POST /api/orders/[id]/refund` (→ approval) |
+| Kitchen (KDS) | `/kitchen` — board CONFIRMED → PREPARING → READY → SERVED, auto-refresh | `GET /api/kitchen`, `PATCH /api/kitchen/[id]` (`kitchen.update_status` only) |
+| Products | `/products` — categories CRUD, products CRUD, availability toggle, audited price change | `/api/categories`, `/api/products`, `/api/products/[id]/price` |
+| Inventory | `/inventory` — items, low-stock, wastage, purchases create/receive (receiving adds stock) | `/api/inventory`, `/api/inventory/[id]/adjust` (approval-gated), `/api/wastage`, `/api/purchases`, `/api/purchases/[id]/receive` |
+| Customers | `/customers` — CRUD + per-customer order history | `/api/customers`, `/api/customers/[id]` |
+| Tables | `/tables` — CRUD + FREE/OCCUPIED/RESERVED | `/api/tables`, `/api/tables/[id]` |
+| Finance | `/finance` — daily sales/expenses/net summary, expenses CRUD | `/api/finance`, `/api/expenses` |
+| Reports | `/reports` — sales by day/branch, top products, orders by status, inventory status, print view | `/api/reports`, `/api/reports/export?type=sales|products|orders|inventory` (CSV, `reports.export`) |
+| Settings | `/settings` — restaurant name, currency (BDT), tax %, phone, address; branch overrides via API | `/api/settings` (`settings.manage`) |
+| Backups | `/settings` — JSON export download; restore re-imports settings/categories/products/customers/tables/inventory matched by name into a branch. Orders, payments, users and audit logs are NOT restored. | `/api/backups/export` (`backups.create`), `/api/backups/restore` (`backups.restore`) |
+| Admin | `/admin/roles` (permission matrix), `/admin/roles/compare`, `/admin/employees`, `/admin/approvals`, `/admin/audit-logs` | `/api/roles`, `/api/employees`, `/api/approvals`, `/api/audit-logs` |
+
+Order totals, status transitions and stock deduction are pure logic in
+`src/lib/pos/logic.ts` (unit-tested in `tests/pos.test.ts`): totals are always
+recomputed on the server from database prices; recipe stock is deducted when
+an order becomes PAID; approved approval-requests apply their effect
+(discount applied, refund executed, paid order cancelled, stock adjusted)
+from the decide endpoint.
+
+Seed data (demo only): 6 categories, 16 menu products with BDT prices,
+9 tables, 4 customers, 13 inventory items with recipes, 6 orders across
+statuses, 4 expenses, 2 purchases, global settings (tax 5%, currency BDT).
+
+## Deployment (Railway + PostgreSQL)
+
+Docker deployment following the erpGEN playbook: `Dockerfile` (Next.js
+standalone), `docker-entrypoint.sh` runs `prisma migrate deploy` at boot and
+seeds only when `RUN_SEED=true`, `railway.json` selects the Dockerfile
+builder.
+
+Railway setup:
+1. New Railway project (e.g. `foodies`) → add a PostgreSQL service.
+2. Add the app service from this GitHub repo (`main`), Dockerfile builder.
+3. Service variables: `DATABASE_URL=${{Postgres.DATABASE_URL}}` (reference
+   var), `SESSION_SECRET=<generate a long random value>`, `HOSTNAME=0.0.0.0`,
+   and `RUN_SEED=true` for the first deploy only.
+4. Generate a public `*.up.railway.app` domain.
+5. After verifying login + seeded data live, remove `RUN_SEED` and redeploy;
+   data persists in the PostgreSQL service.
+
+**Live URL:** _pending — deployment was prepared and verified locally
+against a real PostgreSQL (migrate deploy + seed + production server +
+end-to-end API checks), but creating the Railway project requires an
+interactive Railway login (`railway login`) in Saiful's account, which had
+not been completed when this was written. Once deployed, put the URL here._
+
+Local real-database verification (2026-12-09): PostgreSQL 19 (embedded
+binaries, local instance) → `prisma migrate deploy` applied
+`20261209000000_init_full_pos`, seed succeeded (and re-ran idempotently),
+standalone production server: login 200, dashboard stats from seeded data,
+cashier POS order 201 with server-computed totals, kitchen advance 200,
+kitchenstaff 403 on `/api/reports` + `/api/finance`, anonymous 401,
+cashier 403 creating an order on the CTG branch (branch isolation),
+20% discount → 202 approval-required, receipt page 200, CSV export 200.
+
 ## Acceptance criteria checklist
 
 1. ✅ Every protected operation has server-side permission enforcement — all
@@ -102,7 +163,7 @@ Branches: `MAIN` (Dhaka) and `CTG` (Chattogram).
 ## Layout
 
 ```
-prisma/schema.prisma        normalized RBAC + Product/Order proof models
+prisma/schema.prisma        normalized RBAC + full POS models (Category, Order/OrderItem, Payment, Table, Customer, Inventory, Purchase, Expense, Setting)
 prisma/seed.ts              registry, role templates, branches, demo users
 src/lib/rbac/permissions.ts permission registry
 src/lib/rbac/defaults.ts    role templates + approval policies (data)

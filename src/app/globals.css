@@ -7,3 +7,12 @@ input,select,textarea{padding:8px 10px;border:1px solid #c9d1c2;border-radius:8p
 table{width:100%;border-collapse:collapse;font-size:14px}th,td{border-bottom:1px solid #e6eae1;padding:7px 8px;text-align:left;vertical-align:top}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}.muted{color:#667}.dirty{color:#b3261e;font-weight:700}
 input[type=checkbox]{width:18px;height:18px;accent-color:#2e7d32}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.stat span{display:block;color:#667;font-size:13px}.stat strong{font-size:28px}
+.posLayout{display:grid;grid-template-columns:1fr 340px;gap:16px;align-items:start}@media(max-width:900px){.posLayout{grid-template-columns:1fr}}
+.menuItem{text-align:left;cursor:pointer}.menuItem:disabled{opacity:.55;cursor:not-allowed}
+.cartBox{position:sticky;top:12px}.cartBox label{margin-top:10px}
+.kdsCard{border:1px solid #e2e6dc;border-radius:10px;padding:10px;margin-bottom:10px;background:#fbfcfa}
+.chip{background:#eef2ea;border-radius:999px;padding:4px 10px;display:inline-flex;gap:6px;align-items:center}
+.barRow{display:flex;gap:10px;align-items:center;margin:4px 0}.barRow span{width:96px;font-size:13px}.bar{height:16px;background:#2e7d32;border-radius:4px;min-width:2px}
+.receipt{max-width:420px;margin:0 auto;background:#fff;padding:24px;border:1px solid #e2e6dc;border-radius:8px}
+@media print{.topbar,.noPrint{display:none!important}body{background:#fff}.container{padding:0}}

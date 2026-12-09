@@ -2,33 +2,86 @@ import { requirePermission, requireBranchAccess } from '@/lib/rbac/auth';
 import { prisma } from '@/lib/prisma';
 import { audit, handleError } from '@/lib/rbac/server-helpers';
 import { requiresApproval } from '@/lib/rbac/engine';
+import { computeTotals, paymentStatusFor } from '@/lib/pos/logic';
+import { resolveBranchId, getTaxPercent, deductStockForOrder, dec } from '@/lib/pos/server';
 
 export async function POST(req: Request) {
   try {
     const access = await requirePermission('pos.create_order');
     const body = await req.json();
-    const { total, discountPercent = 0, reason } = body;
-    // Branch is NEVER trusted from the client alone: it must be one of the
-    // branches the session user is assigned to (verified server-side).
-    // If the client omits branchId, fall back to the user's first branch.
-    const branchId = body.branchId ? Number(body.branchId) : access.branchIds[0];
-    if (!branchId) return Response.json({ error: 'No branch available for this user' }, { status: 400 });
+    const branchId = resolveBranchId(access, body.branchId ? Number(body.branchId) : undefined);
     await requireBranchAccess(branchId);
-    if (typeof total !== 'number' || total < 0) return Response.json({ error: 'total must be a non-negative number' }, { status: 400 });
+    const discountPercent = Number(body.discountPercent ?? 0);
+    const itemsIn: { productId: number; quantity: number }[] = Array.isArray(body.items) ? body.items : [];
+
+    // Legacy/total-only path (kept from the RBAC proof endpoint).
+    if (itemsIn.length === 0 && typeof body.total === 'number') {
+      const order = await prisma.order.create({ data: { branchId, createdById: access.userId, total: body.total, subtotal: body.total, discountPercent: 0, status: 'CONFIRMED' } });
+      await audit(access, { action: 'pos.create_order', module: 'pos', recordId: order.id, newValue: { total: body.total }, branchId });
+      return Response.json({ order: dec(order) }, { status: 201 });
+    }
+    if (itemsIn.length === 0) return Response.json({ error: 'items are required' }, { status: 400 });
+
+    // Prices are loaded from the DB — client-sent prices/totals are never trusted.
+    const productIds = itemsIn.map((i) => Number(i.productId));
+    const products = await prisma.product.findMany({ where: { id: { in: productIds }, isActive: true } });
+    const byId = new Map(products.map((p) => [p.id, p]));
+    const lines = [];
+    for (const it of itemsIn) {
+      const p = byId.get(Number(it.productId));
+      if (!p) return Response.json({ error: `Product ${it.productId} not found` }, { status: 400 });
+      if (!p.isAvailable) return Response.json({ error: `${p.name} is not available` }, { status: 400 });
+      if (p.branchId && p.branchId !== branchId) return Response.json({ error: `${p.name} does not belong to this branch` }, { status: 400 });
+      const qty = Math.max(1, Math.floor(Number(it.quantity) || 1));
+      lines.push({ product: p, quantity: qty, unitPrice: Number(p.price) });
+    }
+    const taxPercent = await getTaxPercent(branchId);
+    const totals = computeTotals(lines.map((l) => ({ productId: l.product.id, unitPrice: l.unitPrice, quantity: l.quantity })), discountPercent, taxPercent);
+
+    const orderData = {
+      branchId, createdById: access.userId,
+      type: (['DINE_IN', 'TAKEAWAY', 'DELIVERY'].includes(body.type) ? body.type : 'DINE_IN') as 'DINE_IN' | 'TAKEAWAY' | 'DELIVERY',
+      tableId: body.tableId ? Number(body.tableId) : null,
+      customerId: body.customerId ? Number(body.customerId) : null,
+      subtotal: totals.subtotal, discountPercent, discountAmount: totals.discountAmount,
+      taxPercent, taxAmount: totals.taxAmount, total: totals.total,
+      notes: body.notes ?? null,
+    };
+    const itemsData = lines.map((l) => ({ productId: l.product.id, name: l.product.name, unitPrice: l.unitPrice, quantity: l.quantity, lineTotal: Math.round(l.unitPrice * l.quantity * 100) / 100 }));
+
+    // Discount approval gate (policy-driven, threshold from ApprovalPolicy).
     if (discountPercent > 0) {
       const discAccess = await requirePermission('pos.apply_discount').catch(() => null);
       if (!discAccess) return Response.json({ error: 'Forbidden: missing permission pos.apply_discount' }, { status: 403 });
       const policies = await prisma.approvalPolicy.findMany();
-      const policy = requiresApproval(policies, 'pos.apply_discount', Number(discountPercent));
+      const policy = requiresApproval(policies, 'pos.apply_discount', discountPercent);
       if (policy) {
-        const approval = await prisma.approvalRequest.create({ data: { action: 'pos.apply_discount', module: 'pos', payload: { total, discountPercent }, reason: reason ?? null, requestedById: access.userId, branchId } });
-        const order = await prisma.order.create({ data: { branchId, createdById: access.userId, total, discountPercent: 0, status: 'PENDING_APPROVAL', approvalRequestId: approval.id } });
-        await audit(access, { action: 'pos.create_order.approval_required', module: 'pos', recordId: order.id, newValue: { total, discountPercent, approvalRequestId: approval.id }, branchId });
-        return Response.json({ status: 'approval_required', approvalRequestId: approval.id, orderId: order.id }, { status: 202 });
+        const approval = await prisma.approvalRequest.create({ data: { action: 'pos.apply_discount', module: 'pos', payload: { discountPercent, total: totals.total }, reason: body.reason ?? null, requestedById: access.userId, branchId } });
+        const noDiscount = computeTotals(lines.map((l) => ({ productId: l.product.id, unitPrice: l.unitPrice, quantity: l.quantity })), 0, taxPercent);
+        const order = await prisma.order.create({ data: { ...orderData, discountPercent: 0, discountAmount: 0, taxAmount: noDiscount.taxAmount, total: noDiscount.total, status: 'PENDING_APPROVAL', approvalRequestId: approval.id, items: { create: itemsData } }, include: { items: true } });
+        // store intended discount in the approval payload for apply-on-approve
+        await prisma.approvalRequest.update({ where: { id: approval.id }, data: { payload: { orderId: order.id, discountPercent, taxPercent } } });
+        await audit(access, { action: 'pos.create_order.approval_required', module: 'pos', recordId: order.id, newValue: { discountPercent, approvalRequestId: approval.id }, branchId });
+        return Response.json({ status: 'approval_required', approvalRequestId: approval.id, order: dec(order) }, { status: 202 });
       }
     }
-    const order = await prisma.order.create({ data: { branchId, createdById: access.userId, total, discountPercent: Number(discountPercent), status: 'CONFIRMED' } });
-    await audit(access, { action: 'pos.create_order', module: 'pos', recordId: order.id, newValue: { total, discountPercent }, branchId });
-    return Response.json({ order: { ...order, total: order.total.toString() } }, { status: 201 });
+
+    const order = await prisma.order.create({ data: { ...orderData, status: 'CONFIRMED', items: { create: itemsData } }, include: { items: true } });
+    if (orderData.tableId) await prisma.diningTable.update({ where: { id: orderData.tableId }, data: { status: 'OCCUPIED' } }).catch(() => undefined);
+
+    // Optional immediate payment (cash/card/mobile).
+    let payment = null;
+    if (body.payment && Number(body.payment.amount) > 0) {
+      const payAccess = await requirePermission('pos.process_payment').catch(() => null);
+      if (!payAccess) return Response.json({ error: 'Forbidden: missing permission pos.process_payment' }, { status: 403 });
+      const method = (['CASH', 'CARD', 'MOBILE'].includes(body.payment.method) ? body.payment.method : 'CASH') as 'CASH' | 'CARD' | 'MOBILE';
+      payment = await prisma.payment.create({ data: { orderId: order.id, method, amount: Number(body.payment.amount), recordedById: access.userId } });
+      const ps = paymentStatusFor(totals.total, Number(payment.amount));
+      await prisma.order.update({ where: { id: order.id }, data: { paymentStatus: ps } });
+      if (ps === 'PAID') await deductStockForOrder(order.id, access.userId);
+    }
+    await audit(access, { action: 'pos.create_order', module: 'pos', recordId: order.id, newValue: { total: totals.total, discountPercent, type: orderData.type }, branchId });
+    const full = await prisma.order.findUnique({ where: { id: order.id }, include: { items: true, payments: true } });
+    return Response.json({ order: dec(full), payment: dec(payment) }, { status: 201 });
   } catch (e) { return handleError(e); }
 }

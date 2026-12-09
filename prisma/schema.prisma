@@ -25,11 +25,51 @@ enum OrderStatus {
   PENDING
   CONFIRMED
   PREPARING
+  READY
   SERVED
   PAID
   CANCELLED
   REFUNDED
   PENDING_APPROVAL
+}
+
+enum OrderType {
+  DINE_IN
+  TAKEAWAY
+  DELIVERY
+}
+
+enum PaymentStatus {
+  UNPAID
+  PARTIAL
+  PAID
+  REFUNDED
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  MOBILE
+}
+
+enum TableStatus {
+  FREE
+  OCCUPIED
+  RESERVED
+}
+
+enum StockMovementType {
+  PURCHASE
+  SALE
+  ADJUSTMENT
+  WASTAGE
+  RETURN
+}
+
+enum PurchaseStatus {
+  PENDING
+  RECEIVED
+  CANCELLED
 }
 
 model Branch {
@@ -41,12 +81,19 @@ model Branch {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  employees       Employee[]
-  userBranches    UserBranch[]
-  auditLogs       AuditLog[]
+  employees        Employee[]
+  userBranches     UserBranch[]
+  auditLogs        AuditLog[]
   approvalRequests ApprovalRequest[]
-  products        Product[]
-  orders          Order[]
+  categories       Category[]
+  products         Product[]
+  orders           Order[]
+  tables           DiningTable[]
+  customers        Customer[]
+  inventoryItems   InventoryItem[]
+  purchases        Purchase[]
+  expenses         Expense[]
+  settings         Setting[]
 
   @@index([isActive])
 }
@@ -61,15 +108,16 @@ model User {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  employee         Employee?
-  userRoles        UserRole[]
-  userPermissions  UserPermission[]
-  userBranches     UserBranch[]
-  auditLogs        AuditLog[]
-  loginHistory     LoginHistory[]
+  employee           Employee?
+  userRoles          UserRole[]
+  userPermissions    UserPermission[]
+  userBranches       UserBranch[]
+  auditLogs          AuditLog[]
+  loginHistory       LoginHistory[]
   approvalsRequested ApprovalRequest[] @relation("ApprovalRequester")
   approvalsDecided   ApprovalRequest[] @relation("ApprovalDecider")
-  ordersCreated    Order[]
+  ordersCreated      Order[]
+  paymentsRecorded   Payment[]
 
   @@index([isActive])
 }
@@ -189,7 +237,7 @@ model ApprovalPolicy {
   description        String
   requiresApproval   Boolean @default(true)
   threshold          Float? // e.g. discount percent; null = always require approval
-  approverPermission String  // permission key an approver must hold
+  approverPermission String // permission key an approver must hold
 
   @@index([action])
 }
@@ -232,33 +280,239 @@ model LoginHistory {
   @@index([username])
 }
 
-model Product {
+model Category {
   id        Int      @id @default(autoincrement())
   name      String
-  price     Decimal  @db.Decimal(10, 2)
   branchId  Int?
   branch    Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  sortOrder Int      @default(0)
   isActive  Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  products Product[]
+
   @@index([branchId])
 }
 
+model Product {
+  id          Int       @id @default(autoincrement())
+  name        String
+  description String?
+  price       Decimal   @db.Decimal(10, 2)
+  cost        Decimal?  @db.Decimal(10, 2)
+  categoryId  Int?
+  category    Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  branchId    Int?
+  branch      Branch?   @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  isAvailable Boolean   @default(true)
+  isActive    Boolean   @default(true)
+  // Recipe: [{ inventoryItemId, qtyPerUnit }] — stock deducted when an order is paid.
+  recipe      Json?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  orderItems OrderItem[]
+
+  @@index([branchId])
+  @@index([categoryId])
+}
+
+model DiningTable {
+  id        Int         @id @default(autoincrement())
+  name      String
+  seats     Int         @default(4)
+  status    TableStatus @default(FREE)
+  branchId  Int
+  branch    Branch      @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  orders Order[]
+
+  @@unique([branchId, name])
+  @@index([branchId])
+}
+
+model Customer {
+  id        Int      @id @default(autoincrement())
+  name      String
+  phone     String?
+  email     String?
+  address   String?
+  branchId  Int?
+  branch    Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  orders Order[]
+
+  @@index([branchId])
+  @@index([phone])
+}
+
 model Order {
-  id                Int          @id @default(autoincrement())
+  id                Int             @id @default(autoincrement())
   branchId          Int
-  branch            Branch       @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  branch            Branch          @relation(fields: [branchId], references: [id], onDelete: Restrict)
   createdById       Int
-  createdBy         User         @relation(fields: [createdById], references: [id], onDelete: Restrict)
-  total             Decimal      @db.Decimal(10, 2)
-  discountPercent   Float        @default(0)
-  status            OrderStatus  @default(PENDING)
+  createdBy         User            @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  type              OrderType       @default(DINE_IN)
+  tableId           Int?
+  table             DiningTable?    @relation(fields: [tableId], references: [id], onDelete: SetNull)
+  customerId        Int?
+  customer          Customer?       @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  subtotal          Decimal         @default(0) @db.Decimal(10, 2)
+  discountPercent   Float           @default(0)
+  discountAmount    Decimal         @default(0) @db.Decimal(10, 2)
+  taxPercent        Float           @default(0)
+  taxAmount         Decimal         @default(0) @db.Decimal(10, 2)
+  total             Decimal         @db.Decimal(10, 2)
+  status            OrderStatus     @default(PENDING)
+  paymentStatus     PaymentStatus   @default(UNPAID)
+  notes             String?
   approvalRequestId Int?
   approvalRequest   ApprovalRequest? @relation(fields: [approvalRequestId], references: [id], onDelete: SetNull)
-  createdAt         DateTime     @default(now())
-  updatedAt         DateTime     @updatedAt
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  items    OrderItem[]
+  payments Payment[]
 
   @@index([branchId, createdAt])
+  @@index([status])
   @@index([createdById])
+  @@index([customerId])
+}
+
+model OrderItem {
+  id        Int     @id @default(autoincrement())
+  orderId   Int
+  order     Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId Int
+  product   Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  name      String // snapshot of product name at sale time
+  unitPrice Decimal @db.Decimal(10, 2)
+  quantity  Int
+  lineTotal Decimal @db.Decimal(10, 2)
+
+  @@index([orderId])
+  @@index([productId])
+}
+
+model Payment {
+  id          Int           @id @default(autoincrement())
+  orderId     Int
+  order       Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  method      PaymentMethod
+  amount      Decimal       @db.Decimal(10, 2)
+  recordedById Int
+  recordedBy  User          @relation(fields: [recordedById], references: [id], onDelete: Restrict)
+  createdAt   DateTime      @default(now())
+
+  @@index([orderId])
+}
+
+model InventoryItem {
+  id           Int      @id @default(autoincrement())
+  name         String
+  unit         String   @default("pcs") // kg, litre, pcs...
+  quantity     Float    @default(0)
+  reorderLevel Float    @default(0)
+  costPerUnit  Decimal? @db.Decimal(10, 2)
+  branchId     Int
+  branch       Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  movements    StockMovement[]
+  wastages     Wastage[]
+  purchaseItems PurchaseItem[]
+
+  @@unique([branchId, name])
+  @@index([branchId])
+}
+
+model StockMovement {
+  id              Int               @id @default(autoincrement())
+  inventoryItemId Int
+  inventoryItem   InventoryItem     @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+  type            StockMovementType
+  quantity        Float // signed: + in, - out
+  note            String?
+  createdById     Int?
+  createdAt       DateTime          @default(now())
+
+  @@index([inventoryItemId, createdAt])
+}
+
+model Wastage {
+  id              Int           @id @default(autoincrement())
+  inventoryItemId Int
+  inventoryItem   InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+  quantity        Float
+  reason          String?
+  createdById     Int?
+  createdAt       DateTime      @default(now())
+
+  @@index([inventoryItemId])
+}
+
+model Purchase {
+  id         Int            @id @default(autoincrement())
+  supplier   String
+  status     PurchaseStatus @default(PENDING)
+  total      Decimal        @default(0) @db.Decimal(10, 2)
+  branchId   Int
+  branch     Branch         @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  createdById Int?
+  receivedAt DateTime?
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+
+  items PurchaseItem[]
+
+  @@index([branchId, createdAt])
+}
+
+model PurchaseItem {
+  id              Int           @id @default(autoincrement())
+  purchaseId      Int
+  purchase        Purchase      @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  inventoryItemId Int?
+  inventoryItem   InventoryItem? @relation(fields: [inventoryItemId], references: [id], onDelete: SetNull)
+  name            String
+  unit            String        @default("pcs")
+  quantity        Float
+  unitCost        Decimal       @db.Decimal(10, 2)
+  lineTotal       Decimal       @db.Decimal(10, 2)
+
+  @@index([purchaseId])
+}
+
+model Expense {
+  id          Int      @id @default(autoincrement())
+  title       String
+  category    String   @default("General")
+  amount      Decimal  @db.Decimal(10, 2)
+  branchId    Int
+  branch      Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  spentAt     DateTime @default(now())
+  note        String?
+  createdById Int?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([branchId, spentAt])
+}
+
+model Setting {
+  id       Int     @id @default(autoincrement())
+  key      String
+  value    String
+  branchId Int? // null = global
+  branch   Branch? @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@unique([key, branchId])
+  @@index([key])
 }

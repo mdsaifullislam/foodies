@@ -2,6 +2,31 @@ import { getSessionAccess } from '@/lib/rbac/auth';
 import { prisma } from '@/lib/prisma';
 import { audit, handleError } from '@/lib/rbac/server-helpers';
 import { AuthError, canDecideApproval } from '@/lib/rbac/engine';
+import { computeTotals } from '@/lib/pos/logic';
+
+/** Apply the business effect of an approved request (discount, refund, paid-order cancel, stock adjustment). */
+async function applyApprovedEffect(request: { action: string; payload: unknown; branchId: number | null }, deciderId: number) {
+  const payload = (request.payload ?? {}) as Record<string, unknown>;
+  if (request.action === 'pos.apply_discount' && payload.orderId) {
+    const order = await prisma.order.findUnique({ where: { id: Number(payload.orderId) }, include: { items: true } });
+    if (order && order.status === 'PENDING_APPROVAL') {
+      const totals = computeTotals(order.items.map((i) => ({ productId: i.productId, unitPrice: Number(i.unitPrice), quantity: i.quantity })), Number(payload.discountPercent ?? 0), Number(payload.taxPercent ?? order.taxPercent));
+      await prisma.order.update({ where: { id: order.id }, data: { discountPercent: Number(payload.discountPercent ?? 0), discountAmount: totals.discountAmount, taxAmount: totals.taxAmount, total: totals.total, status: 'CONFIRMED', approvalRequestId: null } });
+    }
+  } else if (request.action === 'orders.refund' && payload.orderId) {
+    await prisma.order.update({ where: { id: Number(payload.orderId) }, data: { status: 'REFUNDED', paymentStatus: 'REFUNDED' } }).catch(() => undefined);
+  } else if (request.action === 'pos.cancel_order' && payload.orderId) {
+    const order = await prisma.order.update({ where: { id: Number(payload.orderId) }, data: { status: 'CANCELLED' } }).catch(() => null);
+    if (order?.tableId) await prisma.diningTable.update({ where: { id: order.tableId }, data: { status: 'FREE' } }).catch(() => undefined);
+  } else if (request.action === 'inventory.adjust_stock' && payload.inventoryItemId) {
+    const item = await prisma.inventoryItem.findUnique({ where: { id: Number(payload.inventoryItemId) } });
+    if (item) {
+      const delta = Number(payload.delta ?? 0);
+      await prisma.inventoryItem.update({ where: { id: item.id }, data: { quantity: Math.max(0, item.quantity + delta) } });
+      await prisma.stockMovement.create({ data: { inventoryItemId: item.id, type: 'ADJUSTMENT', quantity: delta, note: 'Approved stock adjustment', createdById: deciderId } });
+    }
+  }
+}
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -17,7 +42,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const policyLike = policy ?? { action: request.action, requiresApproval: true, threshold: null, approverPermission: 'approvals.decide' };
     if (!canDecideApproval(access, policyLike, request.requestedById)) throw new AuthError(403, 'Forbidden: you cannot decide this approval (approver permission required, no self-approval)');
     const updated = await prisma.approvalRequest.update({ where: { id }, data: { status: decision, approverId: access.userId, decisionReason: reason ?? null, decidedAt: new Date() } });
-    await audit(access, { action: `approvals.${decision.toLowerCase()}`, module: 'approvals', recordId: id, previousValue: { status: 'PENDING' }, newValue: { status: decision }, reason: reason ?? null, branchId: request.branchId });
+    if (decision === 'APPROVED') await applyApprovedEffect(request, access.userId);
+    if (decision === 'REJECTED' && request.action === 'pos.apply_discount') {
+      const payload = (request.payload ?? {}) as Record<string, unknown>;
+      if (payload.orderId) await prisma.order.update({ where: { id: Number(payload.orderId) }, data: { status: 'CONFIRMED', approvalRequestId: null } }).catch(() => undefined);
+    }
+    await audit(access, { action: `approvals.${decision.toLowerCase()}`, module: 'approvals', recordId: id, previousValue: { status: 'PENDING' }, newValue: { status: decision, appliedEffect: decision === 'APPROVED' ? request.action : undefined }, reason: reason ?? null, branchId: request.branchId });
     return Response.json({ request: updated });
   } catch (e) { return handleError(e); }
 }
