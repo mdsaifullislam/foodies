@@ -25,6 +25,7 @@ export default function PosPage() {
   const [method, setMethod] = useState('CASH');
   const [payNow, setPayNow] = useState(true);
   const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
   const [lastOrder, setLastOrder] = useState<number | null>(null);
 
   useEffect(() => {
@@ -36,26 +37,41 @@ export default function PosPage() {
   }, []);
   const visible = useMemo(() => products.filter((p) => (cat === 0 || p.categoryId === cat) && p.name.toLowerCase().includes(q.toLowerCase())), [products, cat, q]);
   const subtotal = cart.reduce((s, l) => s + l.product.price * l.qty, 0);
-  const total = subtotal * (1 - discount / 100) * 1.05;
+  const discountAmount = subtotal * (discount / 100);
+  const taxAmount = (subtotal - discountAmount) * 0.05;
+  const total = subtotal - discountAmount + taxAmount;
+  const cartCount = cart.reduce((s, l) => s + l.qty, 0);
   const qtyOf = (id: number) => cart.find((l) => l.product.id === id)?.qty ?? 0;
   function add(p: Product) { setCart((c) => { const ex = c.find((l) => l.product.id === p.id); return ex ? c.map((l) => l.product.id === p.id ? { ...l, qty: l.qty + 1 } : l) : [...c, { product: p, qty: 1 }]; }); }
   function setQty(id: number, qty: number) { setCart((c) => qty <= 0 ? c.filter((l) => l.product.id !== id) : c.map((l) => l.product.id === id ? { ...l, qty } : l)); }
   async function checkout() {
-    setMsg('');
-    const r = await fetch('/api/pos/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ branchId: branchId || undefined, type, tableId: tableId ? Number(tableId) : undefined, customerId: customerId ? Number(customerId) : undefined, discountPercent: discount, items: cart.map((l) => ({ productId: l.product.id, quantity: l.qty })), payment: payNow ? { method, amount: Math.round(total * 100) / 100 } : undefined }) });
-    const d = await r.json();
-    if (r.status === 202) { setMsg(`Discount needs manager approval — request #${d.approvalRequestId} created, order #${d.order.id} is pending approval.`); setLastOrder(d.order.id); setCart([]); return; }
-    if (!r.ok) { setMsg(d.error ?? 'Checkout failed'); return; }
-    setMsg(`Order #${d.order.id} created — total ৳${Number(d.order.total).toLocaleString()} (${d.order.paymentStatus}).`);
-    setLastOrder(d.order.id); setCart([]); setDiscount(0);
+    setMsg(''); setBusy(true);
+    try {
+      const r = await fetch('/api/pos/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ branchId: branchId || undefined, type, tableId: tableId ? Number(tableId) : undefined, customerId: customerId ? Number(customerId) : undefined, discountPercent: discount, items: cart.map((l) => ({ productId: l.product.id, quantity: l.qty })), payment: payNow ? { method, amount: Math.round(total * 100) / 100 } : undefined }) });
+      const d = await r.json();
+      if (r.status === 202) { setMsg(`Discount needs manager approval — request #${d.approvalRequestId} created, order #${d.order.id} is pending approval.`); setLastOrder(d.order.id); setCart([]); return; }
+      if (!r.ok) { setMsg(d.error ?? 'Checkout failed'); return; }
+      setMsg(`Order #${d.order.id} created — total ৳${Number(d.order.total).toLocaleString()} (${d.order.paymentStatus}).`);
+      setLastOrder(d.order.id); setCart([]); setDiscount(0);
+    } finally { setBusy(false); }
   }
-  return (<div><h1>POS Terminal</h1>{msg && <p className="card">{msg}{lastOrder && <> · <a href={`/pos/receipt/${lastOrder}`} target="_blank">Print receipt</a></>}</p>}
+  return (<div>
+    <div className="pageHead">
+      <div><h1>POS Terminal</h1><p className="sub">{products.length} menu items · tap a dish to build the order.</p></div>
+      {lastOrder && <div className="headActions"><a className="btn secondary" href={`/pos/receipt/${lastOrder}`} target="_blank">Last receipt · #{lastOrder}</a></div>}
+    </div>
+    {msg && <div className="notice"><span>{msg}</span>{lastOrder && <a href={`/pos/receipt/${lastOrder}`} target="_blank">Print receipt →</a>}</div>}
     <div className="posLayout">
       <div>
-        <div className="row">
-          <input placeholder="Search menu…" value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: '1 1 220px' }} />
-          <button className={`chipBtn${cat === 0 ? ' active' : ''}`} onClick={() => setCat(0)}>All</button>
-          {categories.map((c) => <button key={c.id} className={`chipBtn${cat === c.id ? ' active' : ''}`} onClick={() => setCat(c.id)}>{c.name}</button>)}
+        <div className="posToolbar">
+          <div className="row" style={{ flexWrap: 'nowrap' }}>
+            <input placeholder="Search menu…" value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: '1 1 auto' }} aria-label="Search menu" />
+            <span className="chip" style={{ whiteSpace: 'nowrap' }}>{visible.length} shown</span>
+          </div>
+          <div className="row" style={{ marginTop: 10 }}>
+            <button className={`chipBtn${cat === 0 ? ' active' : ''}`} onClick={() => setCat(0)}>All</button>
+            {categories.map((c) => <button key={c.id} className={`chipBtn${cat === c.id ? ' active' : ''}`} onClick={() => setCat(c.id)}>{c.name}</button>)}
+          </div>
         </div>
         <div className="menuGrid">
           {visible.map((p) => {
@@ -66,6 +82,7 @@ export default function PosPage() {
                 <div className="photoWrap">
                   {photo ? <img className="photo" src={photo} alt={p.name} loading="lazy" /> : <div className="noPhoto">{p.name.charAt(0)}</div>}
                   {!p.isAvailable && <span className="badge bad" style={{ position: 'absolute', top: 10, left: 10 }}>Unavailable</span>}
+                  {qty > 0 && <span className="qtyBadge" aria-label={`${qty} in cart`}>{qty}</span>}
                 </div>
                 <div className="menuCardBody">
                   <span className="pcat">{p.category?.name ?? categories.find((c) => c.id === p.categoryId)?.name ?? 'Menu'}</span>
@@ -86,11 +103,15 @@ export default function PosPage() {
               </div>
             );
           })}
-          {visible.length === 0 && <p className="muted">No menu items match.</p>}
+          {visible.length === 0 && <div className="card emptyState" style={{ gridColumn: '1 / -1' }}><strong>No menu items match</strong>Try a different search or category.</div>}
         </div>
       </div>
       <div className="card cartBox">
-        <h3>Cart</h3>
+        <div className="cartHead">
+          <h3>Cart</h3>
+          {cartCount > 0 && <span className="badge info">{cartCount} item{cartCount === 1 ? '' : 's'}</span>}
+          {cart.length > 0 && <button className="secondary small clearBtn" onClick={() => setCart([])}>Clear</button>}
+        </div>
         {cart.map((l) => {
           const photo = productPhoto(l.product);
           return (
@@ -106,7 +127,7 @@ export default function PosPage() {
             </div>
           );
         })}
-        {cart.length === 0 && <p className="muted">Tap Add on a menu item to start an order.</p>}
+        {cart.length === 0 && <div className="emptyState"><strong>Cart is empty</strong>Tap Add on a menu item to start an order.</div>}
         <label>Branch</label><select value={branchId} onChange={(e) => setBranchId(Number(e.target.value))} style={{ width: '100%' }}>{branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}</select>
         <label>Order type</label><select value={type} onChange={(e) => setType(e.target.value)} style={{ width: '100%' }}><option>DINE_IN</option><option>TAKEAWAY</option><option>DELIVERY</option></select>
         {type === 'DINE_IN' && <><label>Table</label><select value={tableId} onChange={(e) => setTableId(e.target.value)} style={{ width: '100%' }}><option value="">—</option>{tables.filter((t) => !branchId || t.branchId === branchId).map((t) => <option key={t.id} value={t.id}>{t.name} ({t.status})</option>)}</select></>}
@@ -114,8 +135,14 @@ export default function PosPage() {
         <label>Discount % (over the policy threshold needs approval)</label><input type="number" min={0} max={100} value={discount} onChange={(e) => setDiscount(Number(e.target.value))} style={{ width: '100%' }} />
         <label className="row"><input type="checkbox" checked={payNow} onChange={(e) => setPayNow(e.target.checked)} /> Take payment now</label>
         {payNow && <><label>Payment method</label><select value={method} onChange={(e) => setMethod(e.target.value)} style={{ width: '100%' }}><option>CASH</option><option>CARD</option><option>MOBILE</option></select></>}
-        <p className="cartTotal">Subtotal ৳{subtotal.toLocaleString()} · Total incl. 5% tax (server recalculates): <strong>৳{Math.round(total).toLocaleString()}</strong></p>
-        <button disabled={cart.length === 0} onClick={checkout} style={{ width: '100%', padding: 12 }}>Complete order</button>
+        <div className="cartTotals">
+          <div className="trow"><span>Subtotal</span><span>৳{subtotal.toLocaleString()}</span></div>
+          {discount > 0 && <div className="trow"><span>Discount ({discount}%)</span><span>− ৳{Math.round(discountAmount).toLocaleString()}</span></div>}
+          <div className="trow"><span>Tax (5%)</span><span>৳{Math.round(taxAmount).toLocaleString()}</span></div>
+          <div className="trow grand"><span>Total</span><strong>৳{Math.round(total).toLocaleString()}</strong></div>
+          <span className="muted" style={{ fontSize: 12.5 }}>The server recalculates the total on checkout.</span>
+        </div>
+        <button disabled={cart.length === 0 || busy} onClick={checkout} style={{ width: '100%', padding: 13, fontSize: 15, marginTop: 12 }}>{busy ? 'Placing order…' : 'Complete order'}</button>
       </div>
     </div></div>);
 }

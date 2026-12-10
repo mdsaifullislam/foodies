@@ -2,15 +2,20 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 
+const DEMO = ['superadmin', 'restaurantowner', 'generalmanager', 'branchmanager', 'cashier', 'waiter', 'kitchenmanager', 'kitchenstaff', 'inventorymanager', 'accountant', 'hrmanager'];
+
 export default function LoginPage() {
   const router = useRouter();
   const [username, setUsername] = useState('superadmin');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
   async function submit(e: React.FormEvent) {
-    e.preventDefault(); setError('');
-    const res = await fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password }) });
-    if (res.ok) router.push('/dashboard'); else setError((await res.json()).error ?? 'Login failed');
+    e.preventDefault(); setError(''); setBusy(true);
+    try {
+      const res = await fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password }) });
+      if (res.ok) router.push('/dashboard'); else setError((await res.json()).error ?? 'Login failed');
+    } finally { setBusy(false); }
   }
   return (
     <div className="authShell">
@@ -25,10 +30,15 @@ export default function LoginPage() {
           <form onSubmit={submit}>
             <label>Username</label><input value={username} onChange={(e) => setUsername(e.target.value)} required autoComplete="username" />
             <label>Password</label><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" />
-            {error && <p className="dirty">{error}</p>}
-            <p><button type="submit">Sign in</button></p>
+            {error && <p className="alertError" role="alert">{error}</p>}
+            <p><button type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button></p>
           </form>
-          <p className="muted" style={{ fontSize: 13 }}>Demo accounts: superadmin, restaurantowner, generalmanager, branchmanager, cashier, waiter, kitchenmanager, kitchenstaff, inventorymanager, accountant, hrmanager — password <code>password</code>.</p>
+          <div style={{ borderTop: '1px solid var(--line)', marginTop: 22, paddingTop: 14 }}>
+            <p className="muted" style={{ fontSize: 13, margin: 0 }}>Demo accounts — tap one to fill it in, password <code>password</code>:</p>
+            <div className="demoChips">
+              {DEMO.map((u) => <button key={u} type="button" className={username === u ? 'on' : ''} onClick={() => setUsername(u)}>{u}</button>)}
+            </div>
+          </div>
         </div>
       </div>
     </div>

@@ -22,7 +22,7 @@ export default function SettingsPage() {
     const d = await r.json();
     setMsg(r.ok ? `Restore complete: ${JSON.stringify(d.counts)}` : d.error);
   }
-  return (<div><h1>Settings &amp; Backups</h1>{msg && <p className="card">{msg}</p>}
+  return (<div><h1>Settings &amp; Backups</h1>{msg && <p className="notice">{msg}</p>}
     <div className="card"><h3>Restaurant settings (global)</h3>
       {FIELDS.map(([key, label]) => <div key={key}><label>{label}</label><input value={values[key] ?? ''} onChange={(e) => setValues({ ...values, [key]: e.target.value })} /></div>)}
       <p><button onClick={save}>Save settings</button></p>

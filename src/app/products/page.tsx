@@ -21,7 +21,7 @@ export default function ProductsPage() {
   async function changePhoto(p: Product) { const v = prompt(`Photo URL for ${p.name} (blank clears it; seeded dishes fall back to their built-in photo)`, p.imageUrl ?? ''); if (v === null) return; const r = await fetch(`/api/products/${p.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ imageUrl: v.trim() }) }); const d = await r.json(); setMsg(r.ok ? 'Photo updated.' : d.error); load(); }
   async function del(p: Product) { if (!confirm(`Delete ${p.name}?`)) return; const r = await fetch(`/api/products/${p.id}`, { method: 'DELETE' }); if (!r.ok) setMsg((await r.json()).error); load(); }
   async function delCat(c: Category) { if (!confirm(`Delete category ${c.name}?`)) return; const r = await fetch(`/api/categories/${c.id}`, { method: 'DELETE' }); if (!r.ok) setMsg((await r.json()).error); load(); }
-  return (<div><h1>Products &amp; Menu</h1>{msg && <p className="card">{msg}</p>}
+  return (<div><h1>Products &amp; Menu</h1>{msg && <p className="notice">{msg}</p>}
     <div className="card"><h3>Categories</h3><div className="row">{categories.map((c) => <span key={c.id} className="chip">{c.name} <button className="secondary" onClick={() => delCat(c)}>×</button></span>)}<input placeholder="New category" value={newCat} onChange={(e) => setNewCat(e.target.value)} /><button onClick={createCategory}>Add category</button></div></div>
     <div className="card"><h3>Add product</h3><div className="row">
       <input placeholder="Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />

@@ -21,7 +21,7 @@ export default function OrdersPage() {
     const r = await fetch(`/api/pos/orders/${id}/pay`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ amount: Number(amount), method }) });
     const d = await r.json(); setMsg(r.ok ? 'Payment recorded.' : d.error); load();
   }
-  return (<div><h1>Orders</h1>{msg && <p className="card">{msg}</p>}
+  return (<div><h1>Orders</h1>{msg && <p className="notice">{msg}</p>}
     <div className="row"><label>Status</label><select value={status} onChange={(e) => setStatus(e.target.value)}>{STATUSES.map((s) => <option key={s} value={s}>{s || 'All'}</option>)}</select><button className="secondary" onClick={load}>Refresh</button></div>
     <div className="card"><table><thead><tr><th>#</th><th>When</th><th>Type</th><th>Items</th><th>Total ৳</th><th>Status</th><th>Payment</th><th>Actions</th></tr></thead>
     <tbody>{orders.map((o) => <tr key={o.id}><td>{o.id}</td><td>{new Date(o.createdAt).toLocaleString()}</td><td>{o.type}{o.table ? ` · ${o.table.name}` : ''}{o.customer ? ` · ${o.customer.name}` : ''}</td><td>{o.items.map((i) => `${i.name} ×${i.quantity}`).join(', ')}</td><td>{Number(o.total).toLocaleString()}</td><td><span className={`badge ${o.status}`}>{o.status}</span></td><td><span className={`badge ${o.paymentStatus}`}>{o.paymentStatus}</span></td>
