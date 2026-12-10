@@ -26,10 +26,11 @@ export default function PosPage() {
   const [payNow, setPayNow] = useState(true);
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [lastOrder, setLastOrder] = useState<number | null>(null);
 
   useEffect(() => {
-    fetch('/api/products').then((r) => r.json()).then((d) => setProducts(d.products ?? []));
+    fetch('/api/products').then((r) => r.json()).then((d) => setProducts(d.products ?? [])).finally(() => setLoading(false));
     fetch('/api/categories').then((r) => r.json()).then((d) => setCategories(d.categories ?? []));
     fetch('/api/branches').then((r) => r.json()).then((d) => { setBranches(d.branches ?? []); if (d.branches?.[0]) setBranchId(d.branches[0].id); });
     fetch('/api/tables').then((r) => r.json()).then((d) => setTables(d.tables ?? []));
@@ -57,7 +58,7 @@ export default function PosPage() {
   }
   return (<div>
     <div className="pageHead">
-      <div><h1>POS Terminal</h1><p className="sub">{products.length} menu items · tap a dish to build the order.</p></div>
+      <div><h1>POS Terminal</h1><p className="sub">{loading ? 'Loading the menu…' : `${products.length} menu items · tap a dish to build the order.`}</p></div>
       {lastOrder && <div className="headActions"><a className="btn secondary" href={`/pos/receipt/${lastOrder}`} target="_blank">Last receipt · #{lastOrder}</a></div>}
     </div>
     {msg && <div className="notice"><span>{msg}</span>{lastOrder && <a href={`/pos/receipt/${lastOrder}`} target="_blank">Print receipt →</a>}</div>}
@@ -66,7 +67,7 @@ export default function PosPage() {
         <div className="posToolbar">
           <div className="row" style={{ flexWrap: 'nowrap' }}>
             <input placeholder="Search menu…" value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: '1 1 auto' }} aria-label="Search menu" />
-            <span className="chip" style={{ whiteSpace: 'nowrap' }}>{visible.length} shown</span>
+            <span className="chip" style={{ whiteSpace: 'nowrap' }}>{loading ? 'Loading…' : `${visible.length} shown`}</span>
           </div>
           <div className="row" style={{ marginTop: 10 }}>
             <button className={`chipBtn${cat === 0 ? ' active' : ''}`} onClick={() => setCat(0)}>All</button>
@@ -74,6 +75,7 @@ export default function PosPage() {
           </div>
         </div>
         <div className="menuGrid">
+          {loading && <div className="card emptyState" style={{ gridColumn: '1 / -1' }}><strong>Loading menu…</strong>Fetching the latest dishes and prices.</div>}
           {visible.map((p) => {
             const photo = productPhoto(p);
             const qty = qtyOf(p.id);
@@ -103,7 +105,7 @@ export default function PosPage() {
               </div>
             );
           })}
-          {visible.length === 0 && <div className="card emptyState" style={{ gridColumn: '1 / -1' }}><strong>No menu items match</strong>Try a different search or category.</div>}
+          {!loading && visible.length === 0 && <div className="card emptyState" style={{ gridColumn: '1 / -1' }}><strong>No menu items match</strong>Try a different search or category.</div>}
         </div>
       </div>
       <div className="card cartBox">

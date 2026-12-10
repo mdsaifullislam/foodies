@@ -18,7 +18,7 @@ html{scrollbar-color:var(--accent) var(--surface-2);scroll-behavior:smooth}
 ::-webkit-scrollbar{width:10px;height:10px}
 ::-webkit-scrollbar-thumb{background:#d8c6a4;border-radius:99px;border:2px solid var(--bg)}
 ::-webkit-scrollbar-track{background:transparent}
-body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;color:var(--ink);font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+body{margin:0;overflow-x:clip;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;color:var(--ink);font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
   background:
     radial-gradient(900px 420px at 85% -120px,rgba(217,111,30,.10),transparent 60%),
     radial-gradient(700px 380px at -120px 30%,rgba(217,111,30,.06),transparent 60%),
