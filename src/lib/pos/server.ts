@@ -2,7 +2,7 @@ import { prisma } from '../prisma';
 import type { Prisma } from '@prisma/client';
 import type { EffectiveAccess } from '../rbac/engine';
 import { branchScopeWhere, branchOrWhere, canAccessBranch, AuthError } from '../rbac/engine';
-import { computeStockDeductions, netPaidTotal, type RecipeLine } from './logic';
+import { computeStockDeductions, reversalPayments, type RecipeLine } from './logic';
 
 /** Resolve the branch for a write: explicit branchId must be accessible; otherwise the user's first branch. */
 export function resolveBranchId(access: EffectiveAccess, requested?: number | null): number {
@@ -70,17 +70,23 @@ export async function deductStockForOrder(orderId: number, userId: number) {
  */
 export async function reverseOrderEffects(
   tx: Prisma.TransactionClient,
-  order: { id: number; tableId: number | null },
+  order: { id: number; tableId: number | null; total?: unknown },
   userId: number,
   kind: 'refund' | 'cancel',
 ) {
   const payments = await tx.payment.findMany({ where: { orderId: order.id }, orderBy: { id: 'asc' } });
-  const netPaid = netPaidTotal(payments.map((p) => Number(p.amount)));
-  if (netPaid > 0) {
-    const lastPositive = [...payments].reverse().find((p) => Number(p.amount) > 0);
+  // One reversing row per method, capped at the order total (change already
+  // returned at the till is not refunded twice).
+  const reversals = reversalPayments(
+    payments.map((p) => ({ method: p.method, amount: Number(p.amount) })),
+    order.total === undefined ? Number.NaN : Number(order.total),
+  );
+  let netPaid = 0;
+  for (const r of reversals) {
     await tx.payment.create({
-      data: { orderId: order.id, method: lastPositive?.method ?? 'CASH', amount: -netPaid, recordedById: userId },
+      data: { orderId: order.id, method: r.method as 'CASH' | 'CARD' | 'MOBILE', amount: r.amount, recordedById: userId },
     });
+    netPaid = Math.round((netPaid - r.amount) * 100) / 100;
   }
   const alreadyReturned = await tx.stockMovement.count({
     where: { type: 'RETURN', note: { in: [`Order #${order.id} refund`, `Order #${order.id} cancel`] } },
@@ -91,7 +97,7 @@ export async function reverseOrderEffects(
     });
     const restore = new Map<number, number>();
     for (const m of saleMovements) restore.set(m.inventoryItemId, (restore.get(m.inventoryItemId) ?? 0) - m.quantity);
-    for (const [inventoryItemId, qty] of restore) {
+    for (const [inventoryItemId, qty] of [...restore.entries()].sort((a, b) => a[0] - b[0])) { // ascending lock order
       if (qty <= 0) continue;
       await tx.inventoryItem.updateMany({ where: { id: inventoryItemId }, data: { quantity: { increment: qty } } });
       await tx.stockMovement.create({

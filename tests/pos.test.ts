@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { computeTotals, changeDue, paymentStatusFor, isCountableSale, netPaidTotal, canTransition, computeStockDeductions, stockAfter, isLowStock, wastageValue } from '../src/lib/pos/logic';
+import { computeTotals, changeDue, paymentStatusFor, isCountableSale, netPaidTotal, reversalPayments, canTransition, computeStockDeductions, stockAfter, isLowStock, wastageValue } from '../src/lib/pos/logic';
 import { requiresApproval } from '../src/lib/rbac/engine';
 import { APPROVAL_POLICIES } from '../src/lib/rbac/defaults';
 
@@ -88,4 +88,13 @@ test('net paid total nets out reversing payments', () => {
   assert.equal(netPaidTotal([800, -800]), 0);
   assert.equal(netPaidTotal([]), 0);
   assert.equal(netPaidTotal([100.1, 0.2]), 100.3);
+  // Split payment reverses per method so each drawer nets to zero.
+  assert.deepEqual(
+    reversalPayments([{ method: 'CASH', amount: 300 }, { method: 'CARD', amount: 200 }], 500).sort((a, b) => a.method.localeCompare(b.method)),
+    [{ method: 'CARD', amount: -200 }, { method: 'CASH', amount: -300 }],
+  );
+  // Tendered overpayment/change is not refunded again (cap at total).
+  assert.deepEqual(reversalPayments([{ method: 'CASH', amount: 1000 }], 800), [{ method: 'CASH', amount: -800 }]);
+  assert.deepEqual(reversalPayments([{ method: 'CASH', amount: 300 }], 800), [{ method: 'CASH', amount: -300 }]);
+  assert.deepEqual(reversalPayments([], 800), []);
 });

@@ -84,6 +84,35 @@ export function netPaidTotal(amounts: number[]): number {
   return round2(amounts.reduce((s, a) => s + a, 0));
 }
 
+export interface PaymentLike { method: string; amount: number }
+
+/**
+ * Reversing payments for a refund/cancel: one negative row per payment
+ * method for that method's net collected amount, so cash/card/mobile
+ * reconciliation each nets to zero (a single row under the last method
+ * misallocates split payments). Aggregate is capped at the order total:
+ * tendered overpayment/change was already handed back at the till and must
+ * not be refunded again. Cap is allocated from the most recent method
+ * backwards (change normally comes off the last tender).
+ */
+export function reversalPayments(payments: PaymentLike[], orderTotal: number): { method: string; amount: number }[] {
+  const netByMethod = new Map<string, number>();
+  for (const p of payments) netByMethod.set(p.method, round2((netByMethod.get(p.method) ?? 0) + p.amount));
+  const positive = [...netByMethod.entries()].filter(([, v]) => v > 0);
+  const totalNet = round2(positive.reduce((s, [, v]) => s + v, 0));
+  let remaining = Number.isFinite(orderTotal) ? Math.min(totalNet, Math.max(round2(orderTotal), 0)) : totalNet;
+  const lastMethod = [...payments].reverse().find((p) => p.amount > 0)?.method;
+  positive.sort((a, b) => (a[0] === lastMethod ? -1 : b[0] === lastMethod ? 1 : 0));
+  const out: { method: string; amount: number }[] = [];
+  for (const [method, net] of positive) {
+    if (remaining <= 0) break;
+    const amt = round2(Math.min(net, remaining));
+    if (amt > 0) out.push({ method, amount: -amt });
+    remaining = round2(remaining - amt);
+  }
+  return out;
+}
+
 /** Kitchen-display statuses, in board order. */
 export const KITCHEN_STATUSES: OrderStatusLike[] = ['CONFIRMED', 'PREPARING', 'READY', 'SERVED'];
 
