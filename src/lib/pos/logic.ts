@@ -44,19 +44,20 @@ export type OrderStatusLike =
   | 'CANCELLED' | 'REFUNDED' | 'PENDING_APPROVAL';
 
 /**
- * Allowed order status transitions. Kitchen flow: CONFIRMED → PREPARING →
- * READY → SERVED; payment can close a SERVED (or earlier confirmed) order to
- * PAID; cancellation is blocked once REFUNDED/PAID (paid orders go through
- * the approval-gated cancel endpoint instead).
+ * Allowed generic order status transitions. Kitchen flow: CONFIRMED →
+ * PREPARING → READY → SERVED. Moves into PAID or REFUNDED, and any exit from
+ * PENDING_APPROVAL, are deliberately absent: those must go through their
+ * gated endpoints (payment, refund, and approval decision respectively),
+ * never through the generic status PATCH.
  */
 export const ORDER_TRANSITIONS: Record<OrderStatusLike, OrderStatusLike[]> = {
   PENDING: ['CONFIRMED', 'CANCELLED'],
-  PENDING_APPROVAL: ['CONFIRMED', 'CANCELLED'],
-  CONFIRMED: ['PREPARING', 'CANCELLED', 'PAID'],
+  PENDING_APPROVAL: [],
+  CONFIRMED: ['PREPARING', 'CANCELLED'],
   PREPARING: ['READY', 'CANCELLED'],
   READY: ['SERVED', 'CANCELLED'],
-  SERVED: ['PAID'],
-  PAID: ['REFUNDED'],
+  SERVED: [],
+  PAID: [],
   CANCELLED: [],
   REFUNDED: [],
 };
