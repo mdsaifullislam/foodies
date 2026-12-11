@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      # Dummy values so `prisma generate` / `next build` can run without a
+      # real database or secret. These are NOT credentials: no database is
+      # contacted during typecheck/test, and the build only needs the vars
+      # to exist. Never replace these with real production values.
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/foodies_ci
+      SESSION_SECRET: ci-dummy-session-secret-not-for-production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Typecheck
+        run: npx tsc --noEmit
+      - name: Unit tests
+        run: npm test
+      - name: Build
+        run: npm run build
