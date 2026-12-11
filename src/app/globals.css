@@ -63,6 +63,8 @@ a{color:var(--accent-dark)}
 .mainTop{position:sticky;top:0;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 28px;background:rgba(250,246,239,.86);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
 .mainTop .mtTitle{font-weight:800;font-size:16px;letter-spacing:-.01em}
 .mainTop .mtMeta{color:var(--ink-2);font-size:13px;font-weight:600;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.mobileLogout{display:none;margin-left:auto;background:var(--surface);color:var(--accent-dark);border:1px solid var(--line);padding:7px 12px;font-size:12.5px;font-weight:700;border-radius:9px;box-shadow:none;cursor:pointer}
+.mobileLogout:hover{background:var(--accent-soft)}
 .liveDot{width:8px;height:8px;border-radius:50%;background:var(--ok);display:inline-block;box-shadow:0 0 0 4px var(--ok-soft)}
 .container{max-width:1240px;width:100%;margin:0 auto;padding:24px 28px 52px}
 /* legacy topbar (kept for any page still using it) */
@@ -243,6 +245,7 @@ tbody tr:last-child td{border-bottom:none}
   .navLink.active::before{display:none}
   .sideNote,.sideUser{display:none}
   .mainTop{padding:11px 14px}
+  .mobileLogout{display:inline-flex;align-items:center}
   .container{padding:18px 14px 40px}
   .menuGrid{grid-template-columns:repeat(auto-fill,minmax(158px,1fr))}
 }

@@ -111,6 +111,10 @@ export default function AppShell({ children }: { children: ReactNode }) {
         <header className="mainTop">
           <span className="mtTitle">{current?.label ?? 'Foodies'}</span>
           <span className="mtMeta"><span className="liveDot" aria-hidden="true" /> {today}</span>
+          {/* The sidebar user card (with Logout) is hidden at <=860px, so
+              small screens get a compact logout here instead. CSS shows
+              this only in that breakpoint. */}
+          <button className="mobileLogout" onClick={logout} title="Sign out">Logout</button>
         </header>
         <main className="container">{children}</main>
       </div>
