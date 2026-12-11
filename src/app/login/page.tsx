@@ -3,10 +3,13 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 
 const DEMO = ['superadmin', 'restaurantowner', 'generalmanager', 'branchmanager', 'cashier', 'waiter', 'kitchenmanager', 'kitchenstaff', 'inventorymanager', 'accountant', 'hrmanager'];
+// Demo accounts are only advertised when explicitly enabled (local/demo
+// deployments). Never set NEXT_PUBLIC_DEMO_MODE=true in production.
+const DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE === 'true';
 
 export default function LoginPage() {
   const router = useRouter();
-  const [username, setUsername] = useState('superadmin');
+  const [username, setUsername] = useState(DEMO_MODE ? 'superadmin' : '');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -33,12 +36,14 @@ export default function LoginPage() {
             {error && <p className="alertError" role="alert">{error}</p>}
             <p><button type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button></p>
           </form>
-          <div style={{ borderTop: '1px solid var(--line)', marginTop: 22, paddingTop: 14 }}>
-            <p className="muted" style={{ fontSize: 13, margin: 0 }}>Demo accounts — tap one to fill it in, password <code>password</code>:</p>
-            <div className="demoChips">
-              {DEMO.map((u) => <button key={u} type="button" className={username === u ? 'on' : ''} onClick={() => setUsername(u)}>{u}</button>)}
+          {DEMO_MODE && (
+            <div style={{ borderTop: '1px solid var(--line)', marginTop: 22, paddingTop: 14 }}>
+              <p className="muted" style={{ fontSize: 13, margin: 0 }}>Demo accounts — tap one to fill it in, password <code>password</code>:</p>
+              <div className="demoChips">
+                {DEMO.map((u) => <button key={u} type="button" className={username === u ? 'on' : ''} onClick={() => setUsername(u)}>{u}</button>)}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
     </div>
