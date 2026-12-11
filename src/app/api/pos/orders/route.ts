@@ -14,12 +14,6 @@ export async function POST(req: Request) {
     const discountPercent = Number(body.discountPercent ?? 0);
     const itemsIn: { productId: number; quantity: number }[] = Array.isArray(body.items) ? body.items : [];
 
-    // Legacy/total-only path (kept from the RBAC proof endpoint).
-    if (itemsIn.length === 0 && typeof body.total === 'number') {
-      const order = await prisma.order.create({ data: { branchId, createdById: access.userId, total: body.total, subtotal: body.total, discountPercent: 0, status: 'CONFIRMED' } });
-      await audit(access, { action: 'pos.create_order', module: 'pos', recordId: order.id, newValue: { total: body.total }, branchId });
-      return Response.json({ order: dec(order) }, { status: 201 });
-    }
     if (itemsIn.length === 0) return Response.json({ error: 'items are required' }, { status: 400 });
 
     // Prices are loaded from the DB — client-sent prices/totals are never trusted.
