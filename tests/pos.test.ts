@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { computeTotals, changeDue, paymentStatusFor, canTransition, computeStockDeductions, stockAfter, isLowStock, wastageValue } from '../src/lib/pos/logic';
+import { computeTotals, changeDue, paymentStatusFor, canTransition, computeStockDeductions, stockAfter, actualDeduction, isLowStock, wastageValue } from '../src/lib/pos/logic';
 import { requiresApproval } from '../src/lib/rbac/engine';
 import { APPROVAL_POLICIES } from '../src/lib/rbac/defaults';
 
@@ -68,8 +68,16 @@ test('stock deduction: recipe quantities scale with order quantity and group by 
 
 test('stock after deduction / wastage math', () => {
   assert.equal(stockAfter(42, -0.55), 41.45);
-  assert.equal(stockAfter(10, -12), -2); // raw helper reports overdraw; API clamps at 0
+  assert.equal(stockAfter(10, -12), -2); // raw helper reports overdraw; deduction is capped by actualDeduction
   assert.equal(isLowStock(3, 10), true);
   assert.equal(isLowStock(11, 10), false);
   assert.equal(wastageValue(2.5, 210), 525);
+});
+
+test('actual deduction caps at stock on hand so the ledger reconciles', () => {
+  assert.equal(actualDeduction(0.55, 42), 0.55);
+  assert.equal(actualDeduction(12, 10), 10);
+  assert.equal(actualDeduction(12, 0), 0);
+  assert.equal(actualDeduction(12, -3), 0);
+  assert.equal(actualDeduction(-1, 10), 0);
 });
