@@ -94,7 +94,10 @@ export function computeStockDeductions(lines: OrderLineWithRecipe[]): Map<number
  * when a recipe asks for more than the shelf holds.
  */
 export function actualDeduction(requested: number, available: number): number {
-  return Math.round(Math.min(Math.max(requested, 0), Math.max(available, 0)) * 1000) / 1000;
+  // Floor to 3dp (never round up): rounding up could exceed `available`
+  // (e.g. 0.1239 on hand -> 0.124) and deterministically defeat the
+  // conditional stock claim. Epsilon guards float representation error.
+  return Math.floor(Math.min(Math.max(requested, 0), Math.max(available, 0)) * 1000 + 1e-6) / 1000;
 }
 
 /** Remaining stock after a deduction (never below 0 in reporting). */

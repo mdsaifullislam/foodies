@@ -9,8 +9,18 @@ export async function POST(req: Request) {
   try {
     const access = await requirePermission('pos.create_order');
     const body = await req.json();
+    // Optional idempotency: header wins, body fallback. Bounded length.
+    const rawKey = req.headers.get('idempotency-key') ?? body.idempotencyKey;
+    const idempotencyKey = typeof rawKey === 'string' && rawKey.trim() ? rawKey.trim().slice(0, 200) : null;
     const branchId = resolveBranchId(access, body.branchId ? Number(body.branchId) : undefined);
     await requireBranchAccess(branchId);
+    if (idempotencyKey) {
+      const existing = await prisma.order.findUnique({ where: { idempotencyKey }, include: { items: true, payments: true } });
+      if (existing) {
+        if (existing.branchId !== branchId) return Response.json({ error: 'Idempotency-Key already used for another branch' }, { status: 409 });
+        return Response.json({ order: dec(existing), payment: dec(existing.payments[existing.payments.length - 1] ?? null), idempotentReplay: true }, { status: 200 });
+      }
+    }
     const discountPercent = Number(body.discountPercent ?? 0);
     const itemsIn: { productId: number; quantity: number }[] = Array.isArray(body.items) ? body.items : [];
 
@@ -46,6 +56,7 @@ export async function POST(req: Request) {
       subtotal: totals.subtotal, discountPercent, discountAmount: totals.discountAmount,
       taxPercent, taxAmount: totals.taxAmount, total: totals.total,
       notes: body.notes ?? null,
+      idempotencyKey,
     };
     const itemsData = lines.map((l) => ({ productId: l.product.id, name: l.product.name, unitPrice: l.unitPrice, quantity: l.quantity, lineTotal: Math.round(l.unitPrice * l.quantity * 100) / 100 }));
 
@@ -82,7 +93,9 @@ export async function POST(req: Request) {
     // Order + table occupation + payment + payment status + stock deduction
     // are one transaction: a failure midway rolls everything back instead of
     // leaving a paid order without stock movements (or vice versa).
-    const { order, payment } = await prisma.$transaction(async (tx) => {
+    let order, payment;
+    try {
+      ({ order, payment } = await prisma.$transaction(async (tx) => {
       const order = await tx.order.create({ data: { ...orderData, status: 'CONFIRMED', items: { create: itemsData } }, include: { items: true } });
       if (orderData.tableId) await tx.diningTable.updateMany({ where: { id: orderData.tableId }, data: { status: 'OCCUPIED' } });
       let payment = null;
@@ -94,7 +107,17 @@ export async function POST(req: Request) {
         if (ps === 'PAID') await deductStockForOrder(tx, order.id, access.userId);
       }
       return { order, payment };
-    });
+      }));
+    } catch (e) {
+      // Concurrent retry won the unique-key race: replay its order.
+      if (idempotencyKey && (e as { code?: string })?.code === 'P2002') {
+        const existing = await prisma.order.findUnique({ where: { idempotencyKey }, include: { items: true, payments: true } });
+        if (existing && existing.branchId === branchId) {
+          return Response.json({ order: dec(existing), payment: dec(existing.payments[existing.payments.length - 1] ?? null), idempotentReplay: true }, { status: 200 });
+        }
+      }
+      throw e;
+    }
     await audit(access, { action: 'pos.create_order', module: 'pos', recordId: order.id, newValue: { total: totals.total, discountPercent, type: orderData.type }, branchId });
     const full = await prisma.order.findUnique({ where: { id: order.id }, include: { items: true, payments: true } });
     return Response.json({ order: dec(full), payment: dec(payment) }, { status: 201 });

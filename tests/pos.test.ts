@@ -80,4 +80,9 @@ test('actual deduction caps at stock on hand so the ledger reconciles', () => {
   assert.equal(actualDeduction(12, 0), 0);
   assert.equal(actualDeduction(12, -3), 0);
   assert.equal(actualDeduction(-1, 10), 0);
+  // >3dp quantities floor, never round up past availability (claim would
+  // otherwise fail deterministically: 0.124 > 0.1239 on hand).
+  assert.equal(actualDeduction(1, 0.1239), 0.123);
+  assert.equal(actualDeduction(0.1239, 42), 0.123);
+  assert.equal(actualDeduction(0.0009, 42), 0);
 });

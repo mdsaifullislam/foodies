@@ -374,6 +374,9 @@ model Order {
   notes             String?
   approvalRequestId Int?
   approvalRequest   ApprovalRequest? @relation(fields: [approvalRequestId], references: [id], onDelete: SetNull)
+  // Client-supplied checkout idempotency key (unique): a retry after a lost
+  // response replays the original order instead of duplicating it.
+  idempotencyKey    String?         @unique
   createdAt         DateTime        @default(now())
   updatedAt         DateTime        @updatedAt
 

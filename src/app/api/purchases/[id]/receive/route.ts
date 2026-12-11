@@ -25,10 +25,13 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
         data: { status: 'RECEIVED', receivedAt: new Date() },
       });
       if (claimed.count === 0) throw new AuthError(400, 'Purchase already received');
-      for (const item of purchase.items) {
+      // Ascending inventoryItemId = same lock order as stock deduction.
+      const sortedItems = [...purchase.items].sort((a, b) => (a.inventoryItemId ?? Number.MAX_SAFE_INTEGER) - (b.inventoryItemId ?? Number.MAX_SAFE_INTEGER) || a.name.localeCompare(b.name));
+      for (const item of sortedItems) {
         const linked = item.inventoryItemId
-          ? await tx.inventoryItem.findUnique({ where: { id: item.inventoryItemId }, select: { id: true } })
+          ? await tx.inventoryItem.findUnique({ where: { id: item.inventoryItemId }, select: { id: true, branchId: true } })
           : null;
+        if (linked && linked.branchId !== purchase.branchId) throw new AuthError(400, `Linked inventory item ${linked.id} belongs to another branch`);
         let inventoryItemId: number;
         if (linked) {
           await tx.inventoryItem.update({ where: { id: linked.id }, data: { quantity: { increment: item.quantity } } });

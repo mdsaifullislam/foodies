@@ -52,14 +52,25 @@ export async function getTaxPercent(branchId: number): Promise<number> {
  * deduction — stock therefore always reconciles with the movement history.
  */
 export async function deductStockForOrder(tx: Prisma.TransactionClient, orderId: number, userId: number) {
+  const order = await tx.order.findUnique({ where: { id: orderId }, select: { branchId: true } });
   const items = await tx.orderItem.findMany({ where: { orderId }, include: { product: true } });
   const deductions = computeStockDeductions(items.map((i) => ({ quantity: i.quantity, recipe: (i.product.recipe as RecipeLine[] | null) ?? null })));
-  for (const [inventoryItemId, qty] of deductions) {
+  // Deterministic global lock order (ascending inventoryItemId) so concurrent
+  // orders/receives cannot deadlock by locking shared rows in opposite order.
+  const sorted = [...deductions.entries()].sort((a, b) => a[0] - b[0]);
+  for (const [inventoryItemId, qty] of sorted) {
     // Retry loop: a concurrent deduction can shrink availability between the
     // read and the conditional update; re-read and take what is left.
     for (let attempt = 0; attempt < 5; attempt++) {
-      const item = await tx.inventoryItem.findUnique({ where: { id: inventoryItemId }, select: { id: true, quantity: true } });
+      const item = await tx.inventoryItem.findUnique({ where: { id: inventoryItemId }, select: { id: true, quantity: true, branchId: true } });
       if (!item) break;
+      // Branch isolation: a recipe pointing at another branch's stock must
+      // never deduct it for this branch's sale. Skip (and log) rather than
+      // roll back a completed payment for a recipe misconfiguration.
+      if (order && item.branchId !== order.branchId) {
+        console.warn(`deductStockForOrder: skipping cross-branch inventory item ${item.id} (branch ${item.branchId}) for order ${orderId} (branch ${order.branchId})`);
+        break;
+      }
       const actual = actualDeduction(qty, item.quantity);
       if (actual <= 0) break;
       const claimed = await tx.inventoryItem.updateMany({
