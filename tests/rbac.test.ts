@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { aggregatePermissions, hasPermission, hasAnyPermission, hasAllPermissions, requirePermissionFrom, canAccessBranch, branchScopeWhere, branchOrWhere, requiresApproval, canDecideApproval, AuthError, type EffectiveAccess } from '../src/lib/rbac/engine';
+import { aggregatePermissions, hasPermission, hasAnyPermission, hasAllPermissions, requirePermissionFrom, canAccessBranch, branchScopeWhere, branchOrWhere, requiresApproval, canDecideApproval, excessGrantedPermissions, hasFullAccess, AuthError, type EffectiveAccess } from '../src/lib/rbac/engine';
 import { requirePermissionWith } from '../src/lib/rbac/auth-guard';
 import { createSessionToken, verifySessionToken } from '../src/lib/rbac/session';
 import { PERMISSION_KEYS } from '../src/lib/rbac/permissions';
@@ -153,4 +153,39 @@ test('default roles: Super Admin has all, Kitchen Staff has no finance/reports, 
   assert.equal(cashier.has('products.change_price'), false);
   const owner = aggregatePermissions([bySlug('restaurant-owner').permissions]);
   assert.equal(owner.has('backups.restore'), false);
+});
+
+test('escalation cap: HR cannot grant Super Admin permissions they do not hold', () => {
+  const hr = access(ROLE_TEMPLATES.find((r) => r.slug === 'hr-manager')!.permissions);
+  const excess = excessGrantedPermissions(hr, new Set(), new Set(PERMISSION_KEYS));
+  assert.ok(excess.includes('backups.restore'));
+  assert.ok(excess.includes('settings.manage'));
+  assert.ok(!excess.includes('employees.view')); // HR holds this one
+});
+
+test('escalation cap: granting only held permissions is allowed; retained access is not excess', () => {
+  const hr = access(['employees.view', 'roles.assign_users']);
+  assert.deepEqual(excessGrantedPermissions(hr, new Set(), new Set(['employees.view'])), []);
+  // Target already had finance.view before the edit: retaining it is not a grant.
+  assert.deepEqual(excessGrantedPermissions(hr, new Set(['finance.view']), new Set(['finance.view', 'employees.view'])), []);
+  // But adding it fresh is.
+  assert.deepEqual(excessGrantedPermissions(hr, new Set(), new Set(['finance.view'])), ['finance.view']);
+});
+
+test('escalation cap: self-escalation via DENY-override removal is excess', () => {
+  // Actor == target. Role grants finance.view but a DENY override removes it,
+  // so effective before lacks it; removing the DENY would gain it net-new.
+  const before = aggregatePermissions([['finance.view', 'employees.view']], [{ key: 'finance.view', effect: 'DENY' }]);
+  const actor = access([...before]);
+  const after = aggregatePermissions([['finance.view', 'employees.view']], []);
+  assert.deepEqual(excessGrantedPermissions(actor, before, after), ['finance.view']);
+});
+
+test('escalation cap: full-access actor (Super Admin) can grant anything', () => {
+  const superAdmin = access(PERMISSION_KEYS, [], true);
+  assert.equal(hasFullAccess(superAdmin, PERMISSION_KEYS), true);
+  assert.deepEqual(excessGrantedPermissions(superAdmin, new Set(), new Set(PERMISSION_KEYS)), []);
+  const owner = access(PERMISSION_KEYS.filter((k) => k !== 'backups.restore'), [], true);
+  assert.equal(hasFullAccess(owner, PERMISSION_KEYS), false);
+  assert.equal(hasFullAccess(null, PERMISSION_KEYS), false);
 });
