@@ -3,13 +3,22 @@ import type { EffectiveAccess } from '../rbac/engine';
 import { branchScopeWhere, branchOrWhere, canAccessBranch, AuthError } from '../rbac/engine';
 import { computeStockDeductions, type RecipeLine } from './logic';
 
-/** Resolve the branch for a write: explicit branchId must be accessible; otherwise the user's first branch. */
+/**
+ * Resolve the branch for a write: explicit branchId must be accessible;
+ * otherwise the user's lowest-id branch (branchIds is loaded ordered, and
+ * Math.min keeps this deterministic even for unordered callers).
+ * Residual: a multi-branch user whose client omits branchId still writes
+ * to that default branch silently — now predictably rather than
+ * arbitrarily. Requiring an explicit branchId for multi-branch users is
+ * the proper fix but needs the UI to send one (it currently never does),
+ * so it is left as a follow-up rather than breaking those flows here.
+ */
 export function resolveBranchId(access: EffectiveAccess, requested?: number | null): number {
   if (requested) {
     if (!canAccessBranch(access, requested)) throw new AuthError(403, `Forbidden: no access to branch ${requested}`);
     return requested;
   }
-  if (access.branchIds.length > 0) return access.branchIds[0];
+  if (access.branchIds.length > 0) return Math.min(...access.branchIds);
   throw new AuthError(400, 'No branch available for this user');
 }
 

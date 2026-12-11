@@ -31,7 +31,9 @@ export async function loadEffectiveAccess(userId: number): Promise<EffectiveAcce
   const rolePerms = userRoles.map((ur) => ur.role.rolePermissions.map((rp) => rp.permission.key));
   const overrides = await prisma.userPermission.findMany({ where: { userId }, include: { permission: true } });
   const permissions = aggregatePermissions(rolePerms, overrides.map((o) => ({ key: o.permission.key, effect: o.effect })));
-  const branches = await prisma.userBranch.findMany({ where: { userId } });
+  // Ordered so branchIds[0] (the default write branch) is deterministic —
+  // the lowest branch id — instead of depending on DB row order.
+  const branches = await prisma.userBranch.findMany({ where: { userId }, orderBy: { branchId: 'asc' } });
   return { userId, permissions, branchIds: branches.map((b) => b.branchId), allBranches: user.allBranches };
 }
 

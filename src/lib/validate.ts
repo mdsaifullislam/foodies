@@ -37,9 +37,11 @@ export function finiteNumber(value: unknown, bounds: NumberBounds = {}): number 
 /**
  * Minimum password policy for newly created accounts. 8 chars matches the
  * existing demo-password length so seeded/demo flows are unaffected; the
- * 72-char cap is bcrypt's input limit (longer passwords are silently
- * truncated, so two different passwords could compare equal).
+ * upper cap is bcrypt's 72-BYTE input limit (not characters): bcrypt
+ * silently ignores everything past byte 72, so a 40-character password
+ * of 2-byte characters would otherwise pass a char cap while its suffix
+ * never participates in hash/compare.
  */
 export function isAcceptablePassword(value: unknown): value is string {
-  return typeof value === 'string' && value.length >= 8 && value.length <= 72;
+  return typeof value === 'string' && value.length >= 8 && Buffer.byteLength(value, 'utf8') <= 72;
 }

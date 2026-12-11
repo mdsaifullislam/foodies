@@ -2,7 +2,7 @@ import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
 import { setSessionCookie } from '@/lib/rbac/auth';
 import { writeAuditLog } from '@/lib/audit';
-import { loginThrottle } from '@/lib/login-throttle';
+import { loginThrottle, loginThrottleKeys } from '@/lib/login-throttle';
 
 // Compared against when the username does not exist (or is inactive / the
 // password is not a string) so response timing does not reveal whether an
@@ -13,8 +13,14 @@ export async function POST(req: Request) {
   const { username, password } = await req.json().catch(() => ({}));
   const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || undefined;
   const userAgent = req.headers.get('user-agent') ?? undefined;
-  const throttleKey = `${ip ?? 'unknown-ip'}|${typeof username === 'string' ? username.toLowerCase() : ''}`;
-  const retryAfter = loginThrottle.retryAfterSeconds(throttleKey);
+  // Reserve the attempt in both the per-IP+username and per-IP aggregate
+  // buckets synchronously, before the DB lookup and bcrypt compare, so a
+  // parallel burst counts against itself instead of every request passing
+  // the check before any failure is recorded. Keys are fixed-size hashes,
+  // so attacker-chosen username/header length cannot grow throttle memory.
+  const { userKey, ipKey } = loginThrottleKeys(ip, username);
+  const reservation = loginThrottle.beginAttempt(userKey, ipKey);
+  const retryAfter = reservation.retryAfterSeconds;
   if (retryAfter !== null) {
     // No LoginHistory/audit row for throttled attempts: writing one per
     // attempt would let an attacker spam the DB the throttle protects.
@@ -29,8 +35,9 @@ export async function POST(req: Request) {
     user?.passwordHash ?? DUMMY_HASH,
   );
   const ok = !!user && user.isActive && typeof password === 'string' && passwordOk;
-  if (ok) loginThrottle.recordSuccess(throttleKey);
-  else loginThrottle.recordFailure(throttleKey);
+  // Failure needs no recording (the reservation already counts); success
+  // refunds the reservation and clears the user bucket's prior failures.
+  loginThrottle.completeAttempt(userKey, ipKey, reservation, ok);
   await prisma.loginHistory.create({ data: { userId: user?.id ?? null, username: String(username ?? ''), success: ok, ip, userAgent } });
   await writeAuditLog({ userId: user?.id ?? null, employeeName: String(username ?? 'unknown'), action: ok ? 'auth.login' : 'auth.login_failed', module: 'auth' });
   if (!ok) return Response.json({ error: 'Invalid credentials' }, { status: 401 });
