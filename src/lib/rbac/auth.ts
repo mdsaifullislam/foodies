@@ -5,15 +5,22 @@
 import { cookies } from 'next/headers';
 import { prisma } from '../prisma';
 import { aggregatePermissions, AuthError, canAccessBranch, hasAllPermissions, hasAnyPermission, hasPermission, requireBranchAccessFrom, requirePermissionFrom, branchScopeWhere, type EffectiveAccess } from './engine';
-import { createSessionToken, verifySessionToken } from './session';
+import { createSessionToken, verifySessionToken, resolveSessionSecret } from './session';
 
 export { AuthError, hasPermission, hasAnyPermission, hasAllPermissions, canAccessBranch, branchScopeWhere };
 export const SESSION_COOKIE = 'foodies_session';
-const SECRET = process.env.SESSION_SECRET || 'dev-secret-change-me';
+// Resolved lazily on first use (not at import) so `next build` does not
+// need the secret; in production a missing/short SESSION_SECRET throws
+// instead of falling back to a known value anyone could forge with.
+let cachedSecret: string | undefined;
+function sessionSecret(): string {
+  cachedSecret ??= resolveSessionSecret();
+  return cachedSecret;
+}
 
 export async function setSessionCookie(userId: number) {
   const jar = await cookies();
-  jar.set(SESSION_COOKIE, createSessionToken(userId, SECRET), { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', path: '/', maxAge: 60 * 60 * 8 });
+  jar.set(SESSION_COOKIE, createSessionToken(userId, sessionSecret()), { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', path: '/', maxAge: 60 * 60 * 8 });
 }
 export async function clearSessionCookie() {
   const jar = await cookies();
@@ -37,7 +44,7 @@ export async function loadEffectiveAccess(userId: number): Promise<EffectiveAcce
 
 export async function getSessionAccess(): Promise<EffectiveAccess | null> {
   const jar = await cookies();
-  const payload = verifySessionToken(jar.get(SESSION_COOKIE)?.value, SECRET);
+  const payload = verifySessionToken(jar.get(SESSION_COOKIE)?.value, sessionSecret());
   if (!payload) return null;
   return loadEffectiveAccess(payload.uid);
 }

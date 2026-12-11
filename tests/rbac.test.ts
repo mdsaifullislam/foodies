@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { aggregatePermissions, hasPermission, hasAnyPermission, hasAllPermissions, requirePermissionFrom, canAccessBranch, branchScopeWhere, branchOrWhere, requiresApproval, canDecideApproval, AuthError, type EffectiveAccess } from '../src/lib/rbac/engine';
 import { requirePermissionWith } from '../src/lib/rbac/auth-guard';
-import { createSessionToken, verifySessionToken } from '../src/lib/rbac/session';
+import { createSessionToken, verifySessionToken, resolveSessionSecret } from '../src/lib/rbac/session';
 import { PERMISSION_KEYS } from '../src/lib/rbac/permissions';
 import { ROLE_TEMPLATES, APPROVAL_POLICIES } from '../src/lib/rbac/defaults';
 
@@ -133,6 +133,15 @@ test('session: valid token accepted, expired and tampered rejected', () => {
   assert.equal(verifySessionToken(token + 'x', secret, now + 10), null); // tampered
   assert.equal(verifySessionToken(token, 'wrong-secret', now + 10), null);
   assert.equal(verifySessionToken(null, secret), null);
+});
+
+test('session secret: production requires a long SESSION_SECRET, dev keeps fallback', () => {
+  assert.throws(() => resolveSessionSecret({ NODE_ENV: 'production' }), /SESSION_SECRET/);
+  assert.throws(() => resolveSessionSecret({ NODE_ENV: 'production', SESSION_SECRET: 'short' }), /SESSION_SECRET/);
+  const strong = 'x'.repeat(32);
+  assert.equal(resolveSessionSecret({ NODE_ENV: 'production', SESSION_SECRET: strong }), strong);
+  assert.equal(resolveSessionSecret({ NODE_ENV: 'development' }), 'dev-secret-change-me');
+  assert.equal(resolveSessionSecret({}), 'dev-secret-change-me');
 });
 
 test('guard wrapper with injected loader: direct API-style access is blocked without permission', async () => {
