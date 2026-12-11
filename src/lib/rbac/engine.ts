@@ -64,6 +64,26 @@ export function requirePermissionFrom(access: EffectiveAccess | null, key: strin
   return access;
 }
 
+/**
+ * Privilege-escalation cap: an actor may never confer access they do not
+ * themselves hold. Returns the permissions in `after` that are NEW relative
+ * to `before` and that the actor does not hold — a non-empty result means the
+ * change must be rejected. Access the target already had is not the actor's
+ * to strip via an unrelated edit, so retained permissions never count; for
+ * self-edits (actor === target) this reduces to "no net-new permissions",
+ * which forbids self-escalation including via DENY-override removal.
+ * A full-access actor (e.g. Super Admin) holds every key, so nothing is excess.
+ */
+export function excessGrantedPermissions(actor: EffectiveAccess, before: Set<string>, after: Set<string>): string[] {
+  return [...after].filter((key) => !before.has(key) && !actor.permissions.has(key)).sort();
+}
+
+/** True when the actor holds every known permission key (full/system access). */
+export function hasFullAccess(access: EffectiveAccess | null, allKeys: string[]): boolean {
+  if (!access) return false;
+  return allKeys.every((key) => access.permissions.has(key));
+}
+
 export function canAccessBranch(access: EffectiveAccess | null, branchId: number): boolean {
   if (!access) return false;
   if (access.allBranches) return true;
