@@ -1,7 +1,8 @@
 import { prisma } from '../prisma';
+import type { Prisma } from '@prisma/client';
 import type { EffectiveAccess } from '../rbac/engine';
 import { branchScopeWhere, branchOrWhere, canAccessBranch, AuthError } from '../rbac/engine';
-import { computeStockDeductions, type RecipeLine } from './logic';
+import { computeStockDeductions, actualDeduction, type RecipeLine } from './logic';
 
 /** Resolve the branch for a write: explicit branchId must be accessible; otherwise the user's first branch. */
 export function resolveBranchId(access: EffectiveAccess, requested?: number | null): number {
@@ -37,15 +38,45 @@ export async function getTaxPercent(branchId: number): Promise<number> {
   return Number.isFinite(v) ? v : 5;
 }
 
-/** Deduct recipe stock for a paid order and record SALE movements. Idempotent-ish: caller must only invoke once per order (guarded by payment transition). */
-export async function deductStockForOrder(orderId: number, userId: number) {
-  const items = await prisma.orderItem.findMany({ where: { orderId }, include: { product: true } });
+/**
+ * Deduct recipe stock for a paid order and record SALE movements.
+ * Must run inside the caller's transaction (`tx`) so payment, order status
+ * and stock commit or roll back together. Caller must only invoke it on the
+ * unpaid -> paid transition (claimed atomically by the payment routes).
+ *
+ * Each deduction is a conditional atomic decrement (only while enough stock
+ * remains), never read-modify-write, so concurrent sales cannot lose each
+ * other's updates. If the shelf holds less than the recipe asks for, only
+ * the quantity actually taken is recorded in the movement ledger (with the
+ * shortfall noted) instead of clamping quantity at 0 while logging the full
+ * deduction — stock therefore always reconciles with the movement history.
+ */
+export async function deductStockForOrder(tx: Prisma.TransactionClient, orderId: number, userId: number) {
+  const items = await tx.orderItem.findMany({ where: { orderId }, include: { product: true } });
   const deductions = computeStockDeductions(items.map((i) => ({ quantity: i.quantity, recipe: (i.product.recipe as RecipeLine[] | null) ?? null })));
   for (const [inventoryItemId, qty] of deductions) {
-    const item = await prisma.inventoryItem.findUnique({ where: { id: inventoryItemId } });
-    if (!item) continue;
-    await prisma.inventoryItem.update({ where: { id: item.id }, data: { quantity: Math.max(0, item.quantity - qty) } });
-    await prisma.stockMovement.create({ data: { inventoryItemId: item.id, type: 'SALE', quantity: -qty, note: `Order #${orderId}`, createdById: userId } });
+    // Retry loop: a concurrent deduction can shrink availability between the
+    // read and the conditional update; re-read and take what is left.
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const item = await tx.inventoryItem.findUnique({ where: { id: inventoryItemId }, select: { id: true, quantity: true } });
+      if (!item) break;
+      const actual = actualDeduction(qty, item.quantity);
+      if (actual <= 0) break;
+      const claimed = await tx.inventoryItem.updateMany({
+        where: { id: item.id, quantity: { gte: actual } },
+        data: { quantity: { decrement: actual } },
+      });
+      if (claimed.count === 0) continue;
+      const shortfall = Math.round((qty - actual) * 1000) / 1000;
+      await tx.stockMovement.create({
+        data: {
+          inventoryItemId: item.id, type: 'SALE', quantity: -actual,
+          note: shortfall > 0 ? `Order #${orderId} (short ${shortfall})` : `Order #${orderId}`,
+          createdById: userId,
+        },
+      });
+      break;
+    }
   }
   return deductions.size;
 }

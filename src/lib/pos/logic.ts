@@ -87,6 +87,16 @@ export function computeStockDeductions(lines: OrderLineWithRecipe[]): Map<number
   return out;
 }
 
+/**
+ * Quantity that can actually be deducted from stock: the requested amount
+ * capped at what is on hand (never negative). The stock ledger records only
+ * this amount, so current quantity always equals the movement history even
+ * when a recipe asks for more than the shelf holds.
+ */
+export function actualDeduction(requested: number, available: number): number {
+  return Math.round(Math.min(Math.max(requested, 0), Math.max(available, 0)) * 1000) / 1000;
+}
+
 /** Remaining stock after a deduction (never below 0 in reporting). */
 export function stockAfter(current: number, delta: number): number {
   return Math.round((current + delta) * 1000) / 1000;

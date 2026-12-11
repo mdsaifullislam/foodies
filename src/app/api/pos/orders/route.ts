@@ -56,30 +56,45 @@ export async function POST(req: Request) {
       const policies = await prisma.approvalPolicy.findMany();
       const policy = requiresApproval(policies, 'pos.apply_discount', discountPercent);
       if (policy) {
-        const approval = await prisma.approvalRequest.create({ data: { action: 'pos.apply_discount', module: 'pos', payload: { discountPercent, total: totals.total }, reason: body.reason ?? null, requestedById: access.userId, branchId } });
         const noDiscount = computeTotals(lines.map((l) => ({ productId: l.product.id, unitPrice: l.unitPrice, quantity: l.quantity })), 0, taxPercent);
-        const order = await prisma.order.create({ data: { ...orderData, discountPercent: 0, discountAmount: 0, taxAmount: noDiscount.taxAmount, total: noDiscount.total, status: 'PENDING_APPROVAL', approvalRequestId: approval.id, items: { create: itemsData } }, include: { items: true } });
-        // store intended discount in the approval payload for apply-on-approve
-        await prisma.approvalRequest.update({ where: { id: approval.id }, data: { payload: { orderId: order.id, discountPercent, taxPercent } } });
+        // Approval request + pending order commit together or not at all.
+        const { approval, order } = await prisma.$transaction(async (tx) => {
+          const approval = await tx.approvalRequest.create({ data: { action: 'pos.apply_discount', module: 'pos', payload: { discountPercent, total: totals.total }, reason: body.reason ?? null, requestedById: access.userId, branchId } });
+          const order = await tx.order.create({ data: { ...orderData, discountPercent: 0, discountAmount: 0, taxAmount: noDiscount.taxAmount, total: noDiscount.total, status: 'PENDING_APPROVAL', approvalRequestId: approval.id, items: { create: itemsData } }, include: { items: true } });
+          // store intended discount in the approval payload for apply-on-approve
+          await tx.approvalRequest.update({ where: { id: approval.id }, data: { payload: { orderId: order.id, discountPercent, taxPercent } } });
+          return { approval, order };
+        });
         await audit(access, { action: 'pos.create_order.approval_required', module: 'pos', recordId: order.id, newValue: { discountPercent, approvalRequestId: approval.id }, branchId });
         return Response.json({ status: 'approval_required', approvalRequestId: approval.id, order: dec(order) }, { status: 202 });
       }
     }
 
-    const order = await prisma.order.create({ data: { ...orderData, status: 'CONFIRMED', items: { create: itemsData } }, include: { items: true } });
-    if (orderData.tableId) await prisma.diningTable.update({ where: { id: orderData.tableId }, data: { status: 'OCCUPIED' } }).catch(() => undefined);
-
-    // Optional immediate payment (cash/card/mobile).
-    let payment = null;
-    if (body.payment && Number(body.payment.amount) > 0) {
+    // Optional immediate payment (cash/card/mobile). The permission is
+    // checked BEFORE any write, so a forbidden payment cannot leave a live
+    // order behind for a client retry to duplicate.
+    const wantsPayment = Boolean(body.payment && Number(body.payment.amount) > 0);
+    if (wantsPayment) {
       const payAccess = await requirePermission('pos.process_payment').catch(() => null);
       if (!payAccess) return Response.json({ error: 'Forbidden: missing permission pos.process_payment' }, { status: 403 });
-      const method = (['CASH', 'CARD', 'MOBILE'].includes(body.payment.method) ? body.payment.method : 'CASH') as 'CASH' | 'CARD' | 'MOBILE';
-      payment = await prisma.payment.create({ data: { orderId: order.id, method, amount: Number(body.payment.amount), recordedById: access.userId } });
-      const ps = paymentStatusFor(totals.total, Number(payment.amount));
-      await prisma.order.update({ where: { id: order.id }, data: { paymentStatus: ps } });
-      if (ps === 'PAID') await deductStockForOrder(order.id, access.userId);
     }
+
+    // Order + table occupation + payment + payment status + stock deduction
+    // are one transaction: a failure midway rolls everything back instead of
+    // leaving a paid order without stock movements (or vice versa).
+    const { order, payment } = await prisma.$transaction(async (tx) => {
+      const order = await tx.order.create({ data: { ...orderData, status: 'CONFIRMED', items: { create: itemsData } }, include: { items: true } });
+      if (orderData.tableId) await tx.diningTable.updateMany({ where: { id: orderData.tableId }, data: { status: 'OCCUPIED' } });
+      let payment = null;
+      if (wantsPayment) {
+        const method = (['CASH', 'CARD', 'MOBILE'].includes(body.payment.method) ? body.payment.method : 'CASH') as 'CASH' | 'CARD' | 'MOBILE';
+        payment = await tx.payment.create({ data: { orderId: order.id, method, amount: Number(body.payment.amount), recordedById: access.userId } });
+        const ps = paymentStatusFor(totals.total, Number(payment.amount));
+        await tx.order.update({ where: { id: order.id }, data: { paymentStatus: ps } });
+        if (ps === 'PAID') await deductStockForOrder(tx, order.id, access.userId);
+      }
+      return { order, payment };
+    });
     await audit(access, { action: 'pos.create_order', module: 'pos', recordId: order.id, newValue: { total: totals.total, discountPercent, type: orderData.type }, branchId });
     const full = await prisma.order.findUnique({ where: { id: order.id }, include: { items: true, payments: true } });
     return Response.json({ order: dec(full), payment: dec(payment) }, { status: 201 });
