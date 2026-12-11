@@ -47,12 +47,16 @@ test('order status transitions: kitchen flow allowed, invalid jumps blocked', ()
   assert.equal(canTransition('CONFIRMED', 'PREPARING'), true);
   assert.equal(canTransition('PREPARING', 'READY'), true);
   assert.equal(canTransition('READY', 'SERVED'), true);
-  assert.equal(canTransition('SERVED', 'PAID'), true);
   assert.equal(canTransition('CONFIRMED', 'SERVED'), false);
   assert.equal(canTransition('PAID', 'PREPARING'), false);
   assert.equal(canTransition('CANCELLED', 'CONFIRMED'), false);
-  assert.equal(canTransition('PENDING_APPROVAL', 'CONFIRMED'), true);
-  assert.equal(canTransition('PAID', 'REFUNDED'), true);
+  // Gated moves are not generic transitions: PAID via the payment endpoint,
+  // REFUNDED via the refund endpoint, PENDING_APPROVAL exits via approval.
+  assert.equal(canTransition('SERVED', 'PAID'), false);
+  assert.equal(canTransition('CONFIRMED', 'PAID'), false);
+  assert.equal(canTransition('PAID', 'REFUNDED'), false);
+  assert.equal(canTransition('PENDING_APPROVAL', 'CONFIRMED'), false);
+  assert.equal(canTransition('PENDING_APPROVAL', 'CANCELLED'), false);
 });
 
 test('stock deduction: recipe quantities scale with order quantity and group by item', () => {

@@ -28,9 +28,12 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     const order = await load(access, id);
     if (!order) return Response.json({ error: 'Order not found' }, { status: 404 });
     const { status } = await req.json() as { status: OrderStatusLike };
+    // PAID/REFUNDED and any exit from PENDING_APPROVAL must go through their
+    // gated endpoints (pay / refund / approval decision), not this PATCH.
+    if (status === 'PAID' || status === 'REFUNDED' || order.status === 'PENDING_APPROVAL') return Response.json({ error: `Cannot move order from ${order.status} to ${status} here — use the payment, refund, or approval endpoint` }, { status: 400 });
     if (!canTransition(order.status as OrderStatusLike, status)) return Response.json({ error: `Cannot move order from ${order.status} to ${status}` }, { status: 400 });
     if (status === 'CANCELLED' && order.paymentStatus === 'PAID') return Response.json({ error: 'Cancelling a paid order requires approval — use the cancel endpoint' }, { status: 400 });
-    const updated = await prisma.order.update({ where: { id }, data: { status, ...(status === 'PAID' ? { paymentStatus: 'PAID' as const } : {}) } });
+    const updated = await prisma.order.update({ where: { id }, data: { status } });
     if (status === 'CANCELLED' && order.tableId) await prisma.diningTable.update({ where: { id: order.tableId }, data: { status: 'FREE' } }).catch(() => undefined);
     await audit(access, { action: 'orders.status_change', module: 'orders', recordId: id, previousValue: { status: order.status }, newValue: { status }, branchId: order.branchId });
     return Response.json({ order: dec(updated) });
