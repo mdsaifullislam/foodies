@@ -8,12 +8,23 @@ import { APPROVAL_REQUEST_ACTIONS, approvalRecordRef, canAccessBranch, type Effe
  */
 export { APPROVAL_REQUEST_ACTIONS, approvalRecordRef };
 
-/** True when a PENDING request already exists for the same action + record. */
+/**
+ * True when a PENDING request already exists for the same record — across
+ * ALL mutually exclusive actions, not just the same action. A paid order
+ * must not hold PENDING refund + cancel (or discount) simultaneously: both
+ * could be approved, or the loser strands PENDING forever blocking fresh
+ * requests. (Creation-time check; decide also auto-rejects siblings, which
+ * covers legacy rows and the residual create race — no unique constraint is
+ * possible over the JSON payload.)
+ */
 export async function hasPendingDuplicate(action: string, payload: unknown): Promise<boolean> {
   const ref = approvalRecordRef(action, payload);
   if (!ref) return false;
+  const actions = APPROVAL_REQUEST_ACTIONS.filter(
+    (a) => approvalRecordRef(a, { [ref.field]: ref.id })?.field === ref.field,
+  );
   const existing = await prisma.approvalRequest.findFirst({
-    where: { action, status: 'PENDING', payload: { path: [ref.field], equals: ref.id } },
+    where: { action: { in: [...actions] }, status: 'PENDING', payload: { path: [ref.field], equals: ref.id } },
     select: { id: true },
   });
   return existing !== null;

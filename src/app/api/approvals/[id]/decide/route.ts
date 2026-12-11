@@ -23,27 +23,60 @@ async function applyApprovedEffect(tx: Tx, request: ApprovalLike, deciderId: num
       throw new AuthError(409, 'Order is no longer pending this discount approval');
     }
     const totals = computeTotals(order.items.map((i) => ({ productId: i.productId, unitPrice: Number(i.unitPrice), quantity: i.quantity })), Number(payload.discountPercent ?? 0), Number(payload.taxPercent ?? order.taxPercent));
-    await tx.order.update({ where: { id: order.id }, data: { discountPercent: Number(payload.discountPercent ?? 0), discountAmount: totals.discountAmount, taxAmount: totals.taxAmount, total: totals.total, status: 'CONFIRMED', approvalRequestId: null } });
+    const claimed = await tx.order.updateMany({
+      where: { id: order.id, status: 'PENDING_APPROVAL', approvalRequestId: request.id },
+      data: { discountPercent: Number(payload.discountPercent ?? 0), discountAmount: totals.discountAmount, taxAmount: totals.taxAmount, total: totals.total, status: 'CONFIRMED', approvalRequestId: null },
+    });
+    if (claimed.count === 0) throw new AuthError(409, 'Order changed concurrently — approval not applied');
   } else if (request.action === 'orders.refund') {
     const order = await tx.order.findUnique({ where: { id: Number(payload.orderId) } });
     if (!order || order.paymentStatus !== 'PAID' || order.status === 'REFUNDED' || order.status === 'CANCELLED') {
       throw new AuthError(409, 'Order is no longer refundable');
     }
-    await tx.order.update({ where: { id: order.id }, data: { status: 'REFUNDED', paymentStatus: 'REFUNDED' } });
+    const claimed = await tx.order.updateMany({
+      where: { id: order.id, paymentStatus: 'PAID', status: { notIn: ['REFUNDED', 'CANCELLED'] } },
+      data: { status: 'REFUNDED', paymentStatus: 'REFUNDED' },
+    });
+    if (claimed.count === 0) throw new AuthError(409, 'Order changed concurrently — approval not applied');
   } else if (request.action === 'pos.cancel_order') {
     const order = await tx.order.findUnique({ where: { id: Number(payload.orderId) } });
     if (!order || order.status === 'CANCELLED' || order.status === 'REFUNDED') {
       throw new AuthError(409, 'Order is already closed');
     }
-    await tx.order.update({ where: { id: order.id }, data: { status: 'CANCELLED' } });
-    if (order.tableId) await tx.diningTable.update({ where: { id: order.tableId }, data: { status: 'FREE' } });
+    const claimed = await tx.order.updateMany({
+      where: { id: order.id, status: { notIn: ['CANCELLED', 'REFUNDED'] } },
+      data: { status: 'CANCELLED' },
+    });
+    if (claimed.count === 0) throw new AuthError(409, 'Order changed concurrently — approval not applied');
+    if (order.tableId) await tx.diningTable.updateMany({ where: { id: order.tableId }, data: { status: 'FREE' } });
   } else if (request.action === 'inventory.adjust_stock') {
     const item = await tx.inventoryItem.findUnique({ where: { id: Number(payload.inventoryItemId) } });
     if (!item) throw new AuthError(409, 'Inventory item no longer exists');
     const delta = Number(payload.delta ?? 0);
     if (!Number.isFinite(delta) || delta === 0) throw new AuthError(409, 'Invalid stock adjustment delta');
-    await tx.inventoryItem.update({ where: { id: item.id }, data: { quantity: Math.max(0, item.quantity + delta) } });
-    await tx.stockMovement.create({ data: { inventoryItemId: item.id, type: 'ADJUSTMENT', quantity: delta, note: 'Approved stock adjustment', createdById: deciderId } });
+    // Atomic increment/decrement, never read-modify-write: a concurrent sale
+    // deduction or direct adjust cannot be lost. Negative delta clamps at
+    // zero via a conditional claim; the movement records the amount
+    // actually applied so the ledger reconciles.
+    let applied = delta;
+    if (delta > 0) {
+      await tx.inventoryItem.update({ where: { id: item.id }, data: { quantity: { increment: delta } } });
+    } else {
+      let done = false;
+      for (let attempt = 0; attempt < 5 && !done; attempt++) {
+        const fresh = await tx.inventoryItem.findUnique({ where: { id: item.id }, select: { quantity: true } });
+        if (!fresh) throw new AuthError(409, 'Inventory item no longer exists');
+        applied = -Math.min(-delta, Math.max(fresh.quantity, 0));
+        if (applied === 0) { done = true; break; }
+        const claimed = await tx.inventoryItem.updateMany({
+          where: { id: item.id, quantity: { gte: -applied } },
+          data: { quantity: { decrement: -applied } },
+        });
+        done = claimed.count > 0;
+      }
+      if (!done) throw new AuthError(409, 'Stock changed concurrently — approval not applied');
+    }
+    await tx.stockMovement.create({ data: { inventoryItemId: item.id, type: 'ADJUSTMENT', quantity: applied, note: applied !== delta ? `Approved stock adjustment (clamped from ${delta})` : 'Approved stock adjustment', createdById: deciderId } });
   }
   // Unknown/legacy actions have no effect handler; the decision is recorded only.
 }
@@ -97,6 +130,17 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       if (claimed.count === 0) throw new AuthError(409, 'Request already decided');
       if (decision === 'APPROVED') {
         await applyApprovedEffect(tx, request, access.userId);
+        // Cross-action exclusivity for legacy/racing rows: approving one
+        // request for a record auto-rejects sibling PENDING requests for
+        // the same record (refund vs cancel vs discount), so the loser
+        // cannot later apply or strand PENDING blocking fresh requests.
+        const ref = approvalRecordRef(request.action, request.payload);
+        if (ref) {
+          await tx.approvalRequest.updateMany({
+            where: { id: { not: id }, status: 'PENDING', payload: { path: [ref.field], equals: ref.id } },
+            data: { status: 'REJECTED', approverId: access.userId, decisionReason: `Superseded by approved ${request.action} request #${id}`, decidedAt: new Date() },
+          });
+        }
       } else if (request.action === 'pos.apply_discount') {
         // Rejected discount: order proceeds at full price — but only the
         // order actually tied to THIS request (a fabricated rejection must
