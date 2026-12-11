@@ -9,7 +9,16 @@ export async function GET() {
     const scope = branchScopeWhere(access) as { branchId?: { in: number[] } };
     const employees = await prisma.employee.findMany({
       where: scope.branchId ? { branchId: scope.branchId } : {},
-      include: { user: { include: { userRoles: { include: { role: true } }, userBranches: true } }, branch: true },
+      // Select only safe user fields — never return passwordHash.
+      include: {
+        user: {
+          select: {
+            id: true, username: true, email: true, isActive: true, allBranches: true,
+            userRoles: { include: { role: true } }, userBranches: true,
+          },
+        },
+        branch: true,
+      },
       orderBy: { firstName: 'asc' },
     });
     return Response.json({ employees });
