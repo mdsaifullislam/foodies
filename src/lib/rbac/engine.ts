@@ -101,18 +101,72 @@ export interface ApprovalPolicyLike {
   approverPermission: string;
 }
 
-/** True when `value` for `action` needs approval under the given policies. */
+/**
+ * Known approval-gated actions with their default policy. Mirrors
+ * APPROVAL_POLICIES in defaults.ts (a unit test asserts they stay in sync).
+ * Used to fail closed: if the ApprovalPolicy row for a known action is
+ * missing (deleted / never seeded), approval is still required under the
+ * default instead of silently not required.
+ */
+export const APPROVAL_ACTION_DEFAULTS: ApprovalPolicyLike[] = [
+  { action: 'pos.apply_discount', requiresApproval: true, threshold: 10, approverPermission: 'approvals.decide' },
+  { action: 'pos.override_price', requiresApproval: true, threshold: null, approverPermission: 'approvals.decide' },
+  { action: 'orders.refund', requiresApproval: true, threshold: null, approverPermission: 'approvals.decide' },
+  { action: 'pos.cancel_order', requiresApproval: true, threshold: null, approverPermission: 'approvals.decide' },
+  { action: 'inventory.adjust_stock', requiresApproval: true, threshold: null, approverPermission: 'approvals.decide' },
+  { action: 'pos.adjust_drawer', requiresApproval: true, threshold: null, approverPermission: 'approvals.decide' },
+  { action: 'finance.delete', requiresApproval: true, threshold: null, approverPermission: 'approvals.decide' },
+];
+
+/**
+ * Policy for `action` when approval is needed, else null. A stored policy
+ * with requiresApproval=false is an explicit admin opt-out and is respected;
+ * a MISSING policy row for a known action fails closed to the default above.
+ */
 export function requiresApproval(policies: ApprovalPolicyLike[], action: string, value?: number): ApprovalPolicyLike | null {
-  const policy = policies.find((x) => x.action === action);
+  const policy = policies.find((x) => x.action === action)
+    ?? APPROVAL_ACTION_DEFAULTS.find((x) => x.action === action);
   if (!policy || !policy.requiresApproval) return null;
   if (policy.threshold === null || policy.threshold === undefined) return policy;
   if (value === undefined) return policy;
   return value > policy.threshold ? policy : null;
 }
 
-/** An approver must hold the policy's approver permission and not be the requester. */
+/**
+ * An approver must hold the policy's approver permission and not be the
+ * requester. Holding the generic 'approvals.decide' is NOT a bypass: it only
+ * satisfies policies whose approverPermission is 'approvals.decide' (which is
+ * every default policy, so legitimate flows are unchanged).
+ */
 export function canDecideApproval(access: EffectiveAccess | null, policy: ApprovalPolicyLike, requestedById: number): boolean {
   if (!access) return false;
   if (access.userId === requestedById) return false; // no self-approval
-  return hasPermission(access, policy.approverPermission) || hasPermission(access, 'approvals.decide');
+  return hasPermission(access, policy.approverPermission);
+}
+
+/**
+ * Actions that may be requested through the generic approvals endpoint —
+ * only those with a decidable business effect. Other known policy actions
+ * (pos.override_price, pos.adjust_drawer, finance.delete) have no effect
+ * handler yet and must be created by their own gated flow when one exists.
+ */
+export const APPROVAL_REQUEST_ACTIONS = [
+  'pos.apply_discount',
+  'orders.refund',
+  'pos.cancel_order',
+  'inventory.adjust_stock',
+] as const;
+
+/** The record an approval request acts on (duplicate detection, decide-time checks). */
+export function approvalRecordRef(action: string, payload: unknown): { field: 'orderId' | 'inventoryItemId'; id: number } | null {
+  const p = (payload ?? {}) as Record<string, unknown>;
+  if (action === 'inventory.adjust_stock') {
+    const id = Number(p.inventoryItemId);
+    return Number.isInteger(id) && id > 0 ? { field: 'inventoryItemId', id } : null;
+  }
+  if (action === 'pos.apply_discount' || action === 'orders.refund' || action === 'pos.cancel_order') {
+    const id = Number(p.orderId);
+    return Number.isInteger(id) && id > 0 ? { field: 'orderId', id } : null;
+  }
+  return null;
 }

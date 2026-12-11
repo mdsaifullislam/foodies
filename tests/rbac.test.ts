@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { aggregatePermissions, hasPermission, hasAnyPermission, hasAllPermissions, requirePermissionFrom, canAccessBranch, branchScopeWhere, branchOrWhere, requiresApproval, canDecideApproval, AuthError, type EffectiveAccess } from '../src/lib/rbac/engine';
+import { aggregatePermissions, hasPermission, hasAnyPermission, hasAllPermissions, requirePermissionFrom, canAccessBranch, branchScopeWhere, branchOrWhere, requiresApproval, canDecideApproval, APPROVAL_ACTION_DEFAULTS, APPROVAL_REQUEST_ACTIONS, approvalRecordRef, AuthError, type EffectiveAccess } from '../src/lib/rbac/engine';
 import { requirePermissionWith } from '../src/lib/rbac/auth-guard';
 import { createSessionToken, verifySessionToken } from '../src/lib/rbac/session';
 import { PERMISSION_KEYS } from '../src/lib/rbac/permissions';
@@ -153,4 +153,42 @@ test('default roles: Super Admin has all, Kitchen Staff has no finance/reports, 
   assert.equal(cashier.has('products.change_price'), false);
   const owner = aggregatePermissions([bySlug('restaurant-owner').permissions]);
   assert.equal(owner.has('backups.restore'), false);
+});
+
+test('approval: missing policy row fails closed for known actions, explicit opt-out respected', () => {
+  // No policies at all (rows deleted / never seeded): known actions still gated.
+  assert.ok(requiresApproval([], 'orders.refund'));
+  assert.ok(requiresApproval([], 'inventory.adjust_stock'));
+  assert.ok(requiresApproval([], 'pos.apply_discount', 15));
+  assert.equal(requiresApproval([], 'pos.apply_discount', 5), null); // default 10% threshold still applies
+  // Unknown action with no policy: not gated.
+  assert.equal(requiresApproval([], 'unknown.action'), null);
+  // Stored requiresApproval=false is an explicit admin opt-out.
+  const optedOut = [{ action: 'orders.refund', requiresApproval: false, threshold: null, approverPermission: 'approvals.decide' }];
+  assert.equal(requiresApproval(optedOut, 'orders.refund'), null);
+});
+
+test('approval: engine defaults stay in sync with seeded policy templates', () => {
+  assert.deepEqual(
+    APPROVAL_ACTION_DEFAULTS.map((p) => [p.action, p.threshold, p.approverPermission]),
+    APPROVAL_POLICIES.map((p) => [p.action, p.threshold, p.approverPermission]),
+  );
+});
+
+test('approval: generic approvals.decide does not bypass a stricter approverPermission', () => {
+  const strict = { action: 'orders.refund', requiresApproval: true, threshold: null, approverPermission: 'orders.approve' };
+  assert.equal(canDecideApproval(access(['approvals.decide'], [1], false, 2), strict, 1), false);
+  assert.equal(canDecideApproval(access(['orders.approve'], [1], false, 2), strict, 1), true);
+  // Default policies use approverPermission=approvals.decide, so holders still decide.
+  const dflt = APPROVAL_ACTION_DEFAULTS.find((p) => p.action === 'orders.refund')!;
+  assert.equal(canDecideApproval(access(['approvals.decide'], [1], false, 2), dflt, 1), true);
+});
+
+test('approval: request-action whitelist and record refs', () => {
+  assert.deepEqual([...APPROVAL_REQUEST_ACTIONS], ['pos.apply_discount', 'orders.refund', 'pos.cancel_order', 'inventory.adjust_stock']);
+  assert.deepEqual(approvalRecordRef('orders.refund', { orderId: 7 }), { field: 'orderId', id: 7 });
+  assert.deepEqual(approvalRecordRef('inventory.adjust_stock', { inventoryItemId: 3, delta: -2 }), { field: 'inventoryItemId', id: 3 });
+  assert.equal(approvalRecordRef('orders.refund', {}), null);
+  assert.equal(approvalRecordRef('orders.refund', { orderId: 'x' }), null);
+  assert.equal(approvalRecordRef('finance.delete', { orderId: 7 }), null);
 });
