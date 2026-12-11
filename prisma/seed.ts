@@ -21,17 +21,23 @@ async function main() {
   // Roles + role permissions (templates are data in src/lib/rbac/defaults.ts)
   const roleIds = new Map<string, number>();
   for (const tpl of ROLE_TEMPLATES) {
+    const existingRole = await prisma.role.findUnique({ where: { slug: tpl.slug } });
     const role = await prisma.role.upsert({
       where: { slug: tpl.slug },
-      update: { name: tpl.name, description: tpl.description, isBuiltIn: true, isActive: true },
+      // Never reactivate a role an admin deactivated.
+      update: { name: tpl.name, description: tpl.description, isBuiltIn: true },
       create: { name: tpl.name, slug: tpl.slug, description: tpl.description, isBuiltIn: true },
     });
     roleIds.set(tpl.slug, role.id);
-    await prisma.rolePermission.deleteMany({ where: { roleId: role.id } });
-    await prisma.rolePermission.createMany({
-      data: tpl.permissions.filter((k) => byKey.has(k)).map((k) => ({ roleId: role.id, permissionId: byKey.get(k)! })),
-      skipDuplicates: true,
-    });
+    // Template permissions are a starting point for new roles only.
+    // Re-running the seed must not wipe permission customisations made
+    // in the admin UI, so existing roles keep their RolePermission rows.
+    if (!existingRole) {
+      await prisma.rolePermission.createMany({
+        data: tpl.permissions.filter((k) => byKey.has(k)).map((k) => ({ roleId: role.id, permissionId: byKey.get(k)! })),
+        skipDuplicates: true,
+      });
+    }
   }
 
   // Branches
@@ -47,6 +53,16 @@ async function main() {
     });
   }
 
+  // Demo users + demo business data are only seeded in demo mode
+  // (DEMO_MODE=true, or NEXT_PUBLIC_DEMO_MODE=true to match the login
+  // page flag). A production seed creates permissions, roles, branches
+  // and approval policies only — no known-password accounts.
+  const demoMode = process.env.DEMO_MODE === 'true' || process.env.NEXT_PUBLIC_DEMO_MODE === 'true';
+  if (!demoMode) {
+    console.log(`Seeded ${PERMISSIONS.length} permissions, ${ROLE_TEMPLATES.length} roles, 2 branches (${main.code}, ${branchB.code}), ${APPROVAL_POLICIES.length} approval policies. Demo mode off: no demo users or demo business data.`);
+    return;
+  }
+
   // One demo user per role. Username = role slug without dashes (superadmin, branchmanager, ...)
   // Password for every demo account: "password" (bcrypt-hashed, never stored in plain text).
   const passwordHash = await bcrypt.hash('password', 10);
@@ -54,7 +70,10 @@ async function main() {
     const username = tpl.slug.replace(/-/g, '');
     const user = await prisma.user.upsert({
       where: { username },
-      update: { passwordHash, isActive: true, allBranches: tpl.slug === 'super-admin' || tpl.slug === 'restaurant-owner' || tpl.slug === 'general-manager' },
+      // Never reset an existing account's password or reactivate it:
+      // re-running the seed must not undo an admin's password change
+      // or deactivation.
+      update: {},
       create: { username, email: `${username}@foodies.local`, passwordHash, allBranches: tpl.slug === 'super-admin' || tpl.slug === 'restaurant-owner' || tpl.slug === 'general-manager' },
     });
     await prisma.employee.upsert({

@@ -11,13 +11,15 @@ what the server would reject anyway.
 cp .env.example .env        # set DATABASE_URL and SESSION_SECRET
 npm install
 npx prisma migrate dev      # or: npx prisma db push
-npm run db:seed             # permissions, 11 roles, 2 branches, demo users, approval policies
+DEMO_MODE=true npm run db:seed   # + demo users/data (omit DEMO_MODE for production)
 npm run dev
 npm test                    # RBAC test suite (node:test + tsx)
 npm run build
 ```
 
-## Seed accounts (password for all: `password`, bcrypt-hashed)
+## Seed accounts (demo mode only — `DEMO_MODE=true` when seeding, `NEXT_PUBLIC_DEMO_MODE=true` for login chips; never in production)
+
+Password for all demo accounts: `password` (bcrypt-hashed).
 
 | Username | Role |
 |---|---|
