@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { aggregatePermissions, hasPermission, hasAnyPermission, hasAllPermissions, requirePermissionFrom, canAccessBranch, branchScopeWhere, branchOrWhere, requiresApproval, canDecideApproval, excessGrantedPermissions, hasFullAccess, AuthError, type EffectiveAccess } from '../src/lib/rbac/engine';
+import { aggregatePermissions, hasPermission, hasAnyPermission, hasAllPermissions, requirePermissionFrom, canAccessBranch, branchScopeWhere, branchOrWhere, requiresApproval, canDecideApproval, excessGrantedPermissions, potentialPermissions, hasFullAccess, AuthError, type EffectiveAccess } from '../src/lib/rbac/engine';
 import { requirePermissionWith } from '../src/lib/rbac/auth-guard';
 import { createSessionToken, verifySessionToken } from '../src/lib/rbac/session';
 import { PERMISSION_KEYS } from '../src/lib/rbac/permissions';
@@ -179,6 +179,32 @@ test('escalation cap: self-escalation via DENY-override removal is excess', () =
   const actor = access([...before]);
   const after = aggregatePermissions([['finance.view', 'employees.view']], []);
   assert.deepEqual(excessGrantedPermissions(actor, before, after), ['finance.view']);
+});
+
+test('escalation cap: inactive-role assignment counts toward the cap (two-step bypass)', () => {
+  // Actor holds roles.assign_users + roles.edit but not finance.view.
+  const actor = access(['roles.assign_users', 'roles.edit', 'employees.view']);
+  // Assigning an INACTIVE role carrying finance.view: potentialPermissions
+  // counts it regardless of the role's isActive, so the cap rejects it
+  // instead of passing on an empty after-set.
+  const before = potentialPermissions([['employees.view']]);
+  const after = potentialPermissions([['employees.view'], ['finance.view', 'settings.manage']]);
+  assert.deepEqual(excessGrantedPermissions(actor, before, after), ['finance.view', 'settings.manage']);
+  // Retained inactive role on an unrelated edit is not a fresh grant.
+  assert.deepEqual(excessGrantedPermissions(actor, after, after), []);
+  // DENY override still wins in the potential set.
+  const denied = potentialPermissions([['finance.view']], [{ key: 'finance.view', effect: 'DENY' }]);
+  assert.equal(denied.has('finance.view'), false);
+});
+
+test('escalation cap: reactivating a role requires holding all its permissions', () => {
+  const actor = access(['roles.edit', 'employees.view']);
+  // Role reactivation is capped against an empty before-set.
+  assert.deepEqual(
+    excessGrantedPermissions(actor, new Set(), new Set(['employees.view', 'finance.view'])),
+    ['finance.view'],
+  );
+  assert.deepEqual(excessGrantedPermissions(actor, new Set(), new Set(['employees.view'])), []);
 });
 
 test('escalation cap: full-access actor (Super Admin) can grant anything', () => {

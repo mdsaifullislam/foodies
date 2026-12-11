@@ -74,6 +74,19 @@ export function requirePermissionFrom(access: EffectiveAccess | null, key: strin
  * which forbids self-escalation including via DENY-override removal.
  * A full-access actor (e.g. Super Admin) holds every key, so nothing is excess.
  */
+/**
+ * Potential permissions for escalation-cap checks: every permission the
+ * assigned roles carry, REGARDLESS of whether the roles (or the user) are
+ * currently active. Counting only active roles let an actor assign an
+ * inactive privileged role (after-set empty, cap passed) and reactivate it
+ * in a second step. Callers must pass ALL assigned roles' permission lists,
+ * unfiltered by isActive. DENY overrides still win, matching effective
+ * access once everything is active.
+ */
+export function potentialPermissions(rolePermissions: string[][], overrides: UserOverride[] = []): Set<string> {
+  return aggregatePermissions(rolePermissions, overrides);
+}
+
 export function excessGrantedPermissions(actor: EffectiveAccess, before: Set<string>, after: Set<string>): string[] {
   return [...after].filter((key) => !before.has(key) && !actor.permissions.has(key)).sort();
 }

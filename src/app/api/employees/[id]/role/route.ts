@@ -1,7 +1,7 @@
 import { requirePermission } from '@/lib/rbac/auth';
 import { prisma } from '@/lib/prisma';
 import { audit, handleError } from '@/lib/rbac/server-helpers';
-import { aggregatePermissions, excessGrantedPermissions, type UserOverride } from '@/lib/rbac/engine';
+import { excessGrantedPermissions, potentialPermissions } from '@/lib/rbac/engine';
 
 // PATCH /api/employees/[id]/role — [id] is the EMPLOYEE id.
 // Body: { roleIds?: number[], branchIds?: number[], allBranches?: boolean,
@@ -41,8 +41,15 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     const branchIds: number[] | null = Array.isArray(body.branchIds) ? [...new Set((body.branchIds as unknown[]).map((x) => Number(x)))] : null;
     const allBranches: boolean = typeof body.allBranches === 'boolean' ? body.allBranches : user.allBranches;
     const isActive: boolean = typeof body.isActive === 'boolean' ? body.isActive : user.isActive;
+    // Duplicate keys in one request collapse to a single override, DENY wins
+    // (otherwise two creates hit the unique constraint and 500).
     const overridesIn: { key: string; effect: 'GRANT' | 'DENY' }[] | null = Array.isArray(body.permissions)
-      ? body.permissions.map((x: { key: string; effect: string }) => ({ key: String(x.key), effect: x.effect === 'DENY' ? 'DENY' as const : 'GRANT' as const }))
+      ? [...(body.permissions as { key: string; effect: string }[]).reduce((map, x) => {
+          const key = String(x.key);
+          const effect = x.effect === 'DENY' ? 'DENY' as const : 'GRANT' as const;
+          if (map.get(key)?.effect !== 'DENY') map.set(key, { key, effect });
+          return map;
+        }, new Map<string, { key: string; effect: 'GRANT' | 'DENY' }>()).values()]
       : null;
 
     if (roleIds.some((id) => !Number.isInteger(id)) || (branchIds ?? []).some((id) => !Number.isInteger(id))) {
@@ -69,16 +76,17 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     }
 
     // --- Escalation cap: net-new permissions must be held by the actor ---
-    const effective = (active: boolean, rolePermLists: string[][], overrides: UserOverride[]) =>
-      active ? aggregatePermissions(rolePermLists, overrides) : new Set<string>();
-    const before = effective(
-      user.isActive,
-      user.userRoles.filter((ur) => ur.role.isActive).map((ur) => ur.role.rolePermissions.map((rp) => rp.permission.key)),
+    // Potential, not effective, permissions: ALL assigned roles count,
+    // active or not, and user isActive is ignored — otherwise assigning an
+    // inactive privileged role (or granting to a deactivated user) passes
+    // with an empty after-set and a later reactivation completes the
+    // escalation in two steps.
+    const before = potentialPermissions(
+      user.userRoles.map((ur) => ur.role.rolePermissions.map((rp) => rp.permission.key)),
       user.userPermissions.map((o) => ({ key: o.permission.key, effect: o.effect })),
     );
-    const after = effective(
-      isActive,
-      roles.filter((r) => r.isActive).map((r) => r.rolePermissions.map((rp) => rp.permission.key)),
+    const after = potentialPermissions(
+      roles.map((r) => r.rolePermissions.map((rp) => rp.permission.key)),
       overridesIn ?? user.userPermissions.map((o) => ({ key: o.permission.key, effect: o.effect })),
     );
     const excess = excessGrantedPermissions(access, before, after);
@@ -92,7 +100,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       const bad = branchIds.find((b) => !current.has(b) && !access.branchIds.includes(b));
       if (bad !== undefined) return Response.json({ error: 'Forbidden: cannot assign a branch you cannot access' }, { status: 403 });
     }
-    if (allBranches && !user.allBranches && !access.allBranches) {
+    if (allBranches && !access.allBranches && (!user.allBranches || (isActive && !user.isActive))) {
       return Response.json({ error: 'Forbidden: only an all-branches user can grant all-branches access' }, { status: 403 });
     }
 

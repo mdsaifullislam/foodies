@@ -30,7 +30,9 @@ export async function POST(req: Request) {
     if (roleId) {
       const role = await prisma.role.findUnique({ where: { id: Number(roleId) }, include: { rolePermissions: { include: { permission: true } } } });
       if (!role) return Response.json({ error: 'Unknown role id' }, { status: 400 });
-      const excess = excessGrantedPermissions(access, new Set(), new Set(role.isActive ? role.rolePermissions.map((rp) => rp.permission.key) : []));
+      // Count the role's permissions even if it is currently inactive —
+      // reactivating it later must not complete a two-step escalation.
+      const excess = excessGrantedPermissions(access, new Set(), new Set(role.rolePermissions.map((rp) => rp.permission.key)));
       if (excess.length > 0) return Response.json({ error: `Forbidden: cannot assign a role with permissions you do not hold: ${excess.join(', ')}` }, { status: 403 });
     }
     const passwordHash = await bcrypt.hash(String(password), 10);
