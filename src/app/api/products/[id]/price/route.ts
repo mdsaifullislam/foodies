@@ -8,7 +8,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     const access = await requirePermission('products.change_price');
     const id = Number((await params).id);
     const { price } = await req.json();
-    if (typeof price !== 'number' || price < 0) return Response.json({ error: 'price must be a non-negative number' }, { status: 400 });
+    if (typeof price !== 'number' || !Number.isFinite(price) || price < 0) return Response.json({ error: 'price must be a non-negative number' }, { status: 400 });
     const before = await prisma.product.findUnique({ where: { id } });
     if (!before) return Response.json({ error: 'Product not found' }, { status: 404 });
     if (before.branchId && !canAccessBranch(access, before.branchId)) throw new AuthError(403, 'Forbidden: no access to that branch');
