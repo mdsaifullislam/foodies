@@ -2,6 +2,7 @@ import { requirePermission } from '@/lib/rbac/auth';
 import { prisma } from '@/lib/prisma';
 import { audit, handleError } from '@/lib/rbac/server-helpers';
 import { scope } from '@/lib/pos/server';
+import { toCsv } from '@/lib/csv';
 
 async function buildReport(access: Awaited<ReturnType<typeof requirePermission>>) {
   const s = scope(access);
@@ -35,12 +36,6 @@ async function buildReport(access: Awaited<ReturnType<typeof requirePermission>>
   };
 }
 
-function csv(rows: Record<string, unknown>[]): string {
-  if (rows.length === 0) return '';
-  const keys = Object.keys(rows[0]);
-  const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  return [keys.join(','), ...rows.map((r) => keys.map((k) => esc(r[k])).join(','))].join('\n');
-}
 export async function GET(req: Request) {
   try {
     const access = await requirePermission('reports.export');
@@ -53,6 +48,6 @@ export async function GET(req: Request) {
     else if (type === 'inventory') rows = report.inventory as never;
     else return Response.json({ error: 'unknown report type' }, { status: 400 });
     await audit(access, { action: 'reports.export', module: 'reports', newValue: { type } });
-    return new Response(csv(rows), { headers: { 'Content-Type': 'text/csv', 'Content-Disposition': `attachment; filename="foodies-${type}-report.csv"` } });
+    return new Response(toCsv(rows), { headers: { 'Content-Type': 'text/csv', 'Content-Disposition': `attachment; filename="foodies-${type}-report.csv"` } });
   } catch (e) { return handleError(e); }
 }
