@@ -14,7 +14,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (!item) return Response.json({ error: 'Inventory item not found' }, { status: 404 });
     if (!canAccessBranch(access, item.branchId)) throw new AuthError(403, 'Forbidden: no access to this branch');
     const { delta, reason } = await req.json() as { delta: number; reason?: string };
-    if (typeof delta !== 'number' || delta === 0) return Response.json({ error: 'delta must be a non-zero number' }, { status: 400 });
+    if (typeof delta !== 'number' || !Number.isFinite(delta) || delta === 0) return Response.json({ error: 'delta must be a non-zero number' }, { status: 400 });
     const policies = await prisma.approvalPolicy.findMany();
     if (requiresApproval(policies, 'inventory.adjust_stock')) {
       const approval = await prisma.approvalRequest.create({ data: { action: 'inventory.adjust_stock', module: 'inventory', payload: { inventoryItemId: id, delta }, reason: reason ?? null, requestedById: access.userId, branchId: item.branchId } });

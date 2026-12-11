@@ -2,13 +2,16 @@ import { requirePermission } from '@/lib/rbac/auth';
 import { prisma } from '@/lib/prisma';
 import { audit, handleError } from '@/lib/rbac/server-helpers';
 import { dec } from '@/lib/pos/server';
+import { finiteNumber } from '@/lib/validate';
 
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const access = await requirePermission('expenses.edit');
     const id = Number((await params).id);
     const body = await req.json();
-    const expense = await prisma.expense.update({ where: { id }, data: { title: body.title, category: body.category, amount: body.amount !== undefined ? Number(body.amount) : undefined, note: body.note } });
+    const amount = body.amount !== undefined ? finiteNumber(body.amount, { minExclusive: 0 }) : undefined;
+    if (amount === null) return Response.json({ error: 'amount must be a positive number' }, { status: 400 });
+    const expense = await prisma.expense.update({ where: { id }, data: { title: body.title, category: body.category, amount, note: body.note } });
     await audit(access, { action: 'expenses.edit', module: 'finance', recordId: id, newValue: body, branchId: expense.branchId });
     return Response.json({ expense: dec(expense) });
   } catch (e) { return handleError(e); }

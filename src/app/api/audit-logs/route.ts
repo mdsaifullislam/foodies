@@ -6,10 +6,14 @@ export async function GET(req: Request) {
   try {
     const access = await requirePermission('audit_logs.view');
     const url = new URL(req.url);
-    const limit = Math.min(Number(url.searchParams.get('limit') ?? 100), 500);
-    const scope = branchScopeWhere(access) as { branchId?: { in: number[] } };
+    const rawLimit = Number(url.searchParams.get('limit') ?? 100);
+    const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.floor(rawLimit), 1), 500) : 100;
+    // Branch viewers see only their branches' entries. Null-branch entries
+    // (logins, role/settings/backup administration) are system-wide and are
+    // visible to all-branches users only — previously every branch viewer
+    // could read them.
     const logs = await prisma.auditLog.findMany({
-      where: access.allBranches ? {} : { OR: [{ branchId: null }, ...(scope.branchId ? [{ branchId: scope.branchId }] : [])] },
+      where: branchScopeWhere(access),
       orderBy: { createdAt: 'desc' }, take: limit,
     });
     return Response.json({ logs });

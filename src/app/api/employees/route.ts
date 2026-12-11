@@ -2,6 +2,7 @@ import bcrypt from 'bcryptjs';
 import { requirePermission, branchScopeWhere } from '@/lib/rbac/auth';
 import { prisma } from '@/lib/prisma';
 import { audit, handleError } from '@/lib/rbac/server-helpers';
+import { isAcceptablePassword } from '@/lib/validate';
 
 export async function GET() {
   try {
@@ -22,6 +23,7 @@ export async function POST(req: Request) {
     const body = await req.json();
     const { username, password, firstName, lastName, roleId, branchId } = body;
     if (!username || !password || !firstName) return Response.json({ error: 'username, password and firstName are required' }, { status: 400 });
+    if (!isAcceptablePassword(password)) return Response.json({ error: 'password must be between 8 and 72 characters' }, { status: 400 });
     if (branchId && !access.allBranches && !access.branchIds.includes(Number(branchId))) return Response.json({ error: 'Forbidden: no access to that branch' }, { status: 403 });
     const passwordHash = await bcrypt.hash(String(password), 10);
     const user = await prisma.user.create({ data: { username, email: body.email ?? null, passwordHash } });
