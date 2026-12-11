@@ -2,6 +2,7 @@ import { requirePermission } from '@/lib/rbac/auth';
 import { prisma } from '@/lib/prisma';
 import { audit, handleError } from '@/lib/rbac/server-helpers';
 import { scope } from '@/lib/pos/server';
+import { isCountableSale } from '@/lib/pos/logic';
 
 async function buildReport(access: Awaited<ReturnType<typeof requirePermission>>) {
   const s = scope(access);
@@ -12,7 +13,7 @@ async function buildReport(access: Awaited<ReturnType<typeof requirePermission>>
   const productQty = new Map<string, { name: string; qty: number; revenue: number }>();
   for (const o of orders) {
     byStatus.set(o.status, (byStatus.get(o.status) ?? 0) + 1);
-    if (o.paymentStatus === 'PAID') {
+    if (isCountableSale(o.status, o.paymentStatus)) {
       const d = o.createdAt.toISOString().slice(0, 10);
       salesByDay.set(d, (salesByDay.get(d) ?? 0) + Number(o.total));
       for (const it of o.items) { const row = productQty.get(it.name) ?? { name: it.name, qty: 0, revenue: 0 }; row.qty += it.quantity; row.revenue += Number(it.lineTotal); productQty.set(it.name, row); }
@@ -22,7 +23,7 @@ async function buildReport(access: Awaited<ReturnType<typeof requirePermission>>
   const branches = await prisma.branch.findMany({ where: access.allBranches ? {} : { id: { in: access.branchIds } } });
   const salesByBranch = [] as { branch: string; sales: number }[];
   for (const b of branches) {
-    const sum = orders.filter((o) => o.branchId === b.id && o.paymentStatus === 'PAID').reduce((t, o) => t + Number(o.total), 0);
+    const sum = orders.filter((o) => o.branchId === b.id && isCountableSale(o.status, o.paymentStatus)).reduce((t, o) => t + Number(o.total), 0);
     salesByBranch.push({ branch: b.code, sales: Math.round(sum * 100) / 100 });
   }
   return {

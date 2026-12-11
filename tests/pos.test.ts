@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { computeTotals, changeDue, paymentStatusFor, canTransition, computeStockDeductions, stockAfter, isLowStock, wastageValue } from '../src/lib/pos/logic';
+import { computeTotals, changeDue, paymentStatusFor, isCountableSale, netPaidTotal, canTransition, computeStockDeductions, stockAfter, isLowStock, wastageValue } from '../src/lib/pos/logic';
 import { requiresApproval } from '../src/lib/rbac/engine';
 import { APPROVAL_POLICIES } from '../src/lib/rbac/defaults';
 
@@ -72,4 +72,20 @@ test('stock after deduction / wastage math', () => {
   assert.equal(isLowStock(3, 10), true);
   assert.equal(isLowStock(11, 10), false);
   assert.equal(wastageValue(2.5, 210), 525);
+});
+
+test('countable sale excludes cancelled/refunded paid orders', () => {
+  assert.equal(isCountableSale('PAID', 'PAID'), true);
+  assert.equal(isCountableSale('SERVED', 'PAID'), true);
+  assert.equal(isCountableSale('CANCELLED', 'PAID'), false);
+  assert.equal(isCountableSale('REFUNDED', 'REFUNDED'), false);
+  assert.equal(isCountableSale('CONFIRMED', 'UNPAID'), false);
+  assert.equal(isCountableSale('CONFIRMED', 'PARTIAL'), false);
+});
+
+test('net paid total nets out reversing payments', () => {
+  assert.equal(netPaidTotal([500, 300]), 800);
+  assert.equal(netPaidTotal([800, -800]), 0);
+  assert.equal(netPaidTotal([]), 0);
+  assert.equal(netPaidTotal([100.1, 0.2]), 100.3);
 });

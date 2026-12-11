@@ -10,7 +10,7 @@ export async function GET(req: Request) {
     const since = new Date(); since.setDate(since.getDate() - days); since.setHours(0, 0, 0, 0);
     const s = scope(access);
     const [orders, expenses] = await Promise.all([
-      prisma.order.findMany({ where: { ...s, createdAt: { gte: since }, paymentStatus: 'PAID' }, select: { total: true, createdAt: true } }),
+      prisma.order.findMany({ where: { ...s, createdAt: { gte: since }, paymentStatus: 'PAID', status: { notIn: ['CANCELLED', 'REFUNDED'] } }, select: { total: true, createdAt: true } }),
       prisma.expense.findMany({ where: { ...s, spentAt: { gte: since } }, select: { amount: true, spentAt: true, category: true } }),
     ]);
     const byDay = new Map<string, { sales: number; expenses: number }>();

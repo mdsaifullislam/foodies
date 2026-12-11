@@ -1,7 +1,8 @@
 import { prisma } from '../prisma';
+import type { Prisma } from '@prisma/client';
 import type { EffectiveAccess } from '../rbac/engine';
 import { branchScopeWhere, branchOrWhere, canAccessBranch, AuthError } from '../rbac/engine';
-import { computeStockDeductions, type RecipeLine } from './logic';
+import { computeStockDeductions, netPaidTotal, type RecipeLine } from './logic';
 
 /** Resolve the branch for a write: explicit branchId must be accessible; otherwise the user's first branch. */
 export function resolveBranchId(access: EffectiveAccess, requested?: number | null): number {
@@ -48,6 +49,58 @@ export async function deductStockForOrder(orderId: number, userId: number) {
     await prisma.stockMovement.create({ data: { inventoryItemId: item.id, type: 'SALE', quantity: -qty, note: `Order #${orderId}`, createdById: userId } });
   }
   return deductions.size;
+}
+
+
+/**
+ * Reverse the money/stock/table effects of an order being refunded or
+ * cancelled. Must run inside the caller's transaction, after the caller has
+ * atomically claimed the order's transition to REFUNDED/CANCELLED (so this
+ * runs exactly once per order):
+ * - a reversing Payment with a negative amount for the net amount collected
+ *   (Payment.amount is Decimal(10,2) with no check constraint, so negative
+ *   rows are representable without a schema change; payment sums and drawer
+ *   totals then net to zero for the order);
+ * - stock restored by exactly the quantities recorded in the order's SALE
+ *   movements (not the recipe, which may have changed or only partially
+ *   deducted), via atomic increment + RETURN movements;
+ * - the dining table released.
+ * Orders that were never paid in full have no SALE movements, so only the
+ * reversing payment (if any money was collected) applies.
+ */
+export async function reverseOrderEffects(
+  tx: Prisma.TransactionClient,
+  order: { id: number; tableId: number | null },
+  userId: number,
+  kind: 'refund' | 'cancel',
+) {
+  const payments = await tx.payment.findMany({ where: { orderId: order.id }, orderBy: { id: 'asc' } });
+  const netPaid = netPaidTotal(payments.map((p) => Number(p.amount)));
+  if (netPaid > 0) {
+    const lastPositive = [...payments].reverse().find((p) => Number(p.amount) > 0);
+    await tx.payment.create({
+      data: { orderId: order.id, method: lastPositive?.method ?? 'CASH', amount: -netPaid, recordedById: userId },
+    });
+  }
+  const alreadyReturned = await tx.stockMovement.count({
+    where: { type: 'RETURN', note: { in: [`Order #${order.id} refund`, `Order #${order.id} cancel`] } },
+  });
+  if (alreadyReturned === 0) {
+    const saleMovements = await tx.stockMovement.findMany({
+      where: { type: 'SALE', OR: [{ note: `Order #${order.id}` }, { note: { startsWith: `Order #${order.id} ` } }] },
+    });
+    const restore = new Map<number, number>();
+    for (const m of saleMovements) restore.set(m.inventoryItemId, (restore.get(m.inventoryItemId) ?? 0) - m.quantity);
+    for (const [inventoryItemId, qty] of restore) {
+      if (qty <= 0) continue;
+      await tx.inventoryItem.updateMany({ where: { id: inventoryItemId }, data: { quantity: { increment: qty } } });
+      await tx.stockMovement.create({
+        data: { inventoryItemId, type: 'RETURN', quantity: qty, note: `Order #${order.id} ${kind}`, createdById: userId },
+      });
+    }
+  }
+  if (order.tableId) await tx.diningTable.updateMany({ where: { id: order.tableId }, data: { status: 'FREE' } });
+  return { reversedAmount: netPaid > 0 ? netPaid : 0 };
 }
 
 /** Serialize a Prisma Decimal-bearing object to plain JSON numbers/strings. */

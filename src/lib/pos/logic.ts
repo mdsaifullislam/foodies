@@ -65,6 +65,25 @@ export function canTransition(from: OrderStatusLike, to: OrderStatusLike): boole
   return (ORDER_TRANSITIONS[from] ?? []).includes(to);
 }
 
+/**
+ * Whether an order counts as a sale in reports/finance: fully paid and not
+ * cancelled/refunded. A cancelled order that was paid before cancellation
+ * keeps paymentStatus PAID in historical rows, so status must be checked
+ * too or cancelled orders inflate revenue.
+ */
+export function isCountableSale(status: string, paymentStatus: string): boolean {
+  return paymentStatus === 'PAID' && status !== 'CANCELLED' && status !== 'REFUNDED';
+}
+
+/**
+ * Net amount actually collected for an order: payments minus reversing
+ * (negative) refund/cancel payments, rounded to 2dp. This is the amount a
+ * refund/cancel reversal must pay back.
+ */
+export function netPaidTotal(amounts: number[]): number {
+  return round2(amounts.reduce((s, a) => s + a, 0));
+}
+
 /** Kitchen-display statuses, in board order. */
 export const KITCHEN_STATUSES: OrderStatusLike[] = ['CONFIRMED', 'PREPARING', 'READY', 'SERVED'];
 
